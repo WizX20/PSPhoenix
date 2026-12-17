@@ -230,6 +230,8 @@ public sealed class FolderPublisherTests : IDisposable
     public void Removes_read_only_files_and_folders_as_OneDrive_marks_them()
     {
         // OneDrive marks every folder it syncs read-only; Windows then refuses to remove it.
+        // Elsewhere the flag maps to the write permission, and a folder without it keeps its files.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the read-only flag on a folder only means this on Windows");
         Stage("kept.txt", "one");
         Stage("skills/gone/scripts/run.py", "two");
         Publish();
