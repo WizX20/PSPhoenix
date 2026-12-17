@@ -489,7 +489,9 @@ One folder per provider, which that provider alone fills:
 the target - and the run then publishes it into the provider's folder of the snapshot: a new or
 changed file is copied in under a temporary name and renamed into place, an identical one is left
 alone, a file the provider no longer produced is removed (a stale temporary one too), and so are the
-folders left empty. A sync client never sees half a file, and a run with nothing changed writes
+folders left empty - read-only or not: OneDrive marks the folders it syncs read-only, and Windows
+refuses to remove such a folder until the flag is cleared. An empty folder that still will not go is
+left for the next run; it holds no file, so it never keeps the rest from being published. A sync client never sees half a file, and a run with nothing changed writes
 nothing - not even `phoenix.json`, which is rewritten only when something changed. Owning one folder
 each is what makes the removal safe: no provider can remove another's files. The removal comes
 before the copy, so a file that became a folder (or the reverse) is out of the way first; which
