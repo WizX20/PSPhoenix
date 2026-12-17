@@ -1,0 +1,1 @@
+- fix: run - a folder no longer backed up is removed from a OneDrive snapshot too; OneDrive marks its folders read-only, and that failed every following run of the provider (Access to the path is denied), so the provider's backup stood still

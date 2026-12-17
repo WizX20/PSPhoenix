@@ -90,18 +90,26 @@ public static class FolderPublisher
                 {
                     continue;
                 }
-                Named(relative, () => File.Delete(file));
+                Named(relative, () => Remove(file, File.Delete));
                 if (!wanted.Contains(relative))
                 {
                     removed++;
                 }
             }
-            // Deepest first: a folder whose only content was an empty folder goes too.
+            // Deepest first: a folder whose only content was an empty folder goes too. An empty
+            // folder holds no file, so one that will not go is left for the next run: it must not
+            // keep the files below from being published.
             foreach (string folder in Directory.EnumerateDirectories(destination, "*", SearchOption.AllDirectories).OrderByDescending(f => f.Length).ToList())
             {
-                if (!Directory.EnumerateFileSystemEntries(folder).Any())
+                try
                 {
-                    Named(Path.GetRelativePath(destination, folder), () => Directory.Delete(folder));
+                    if (!Directory.EnumerateFileSystemEntries(folder).Any())
+                    {
+                        Remove(folder, Directory.Delete);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
                 }
             }
         }
@@ -158,6 +166,21 @@ public static class FolderPublisher
             return false;
         }
         return string.Equals(sourceHash ?? hash(source), hash(path), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Removes a file or a folder, read-only or not. OneDrive marks the folders it syncs read-only,
+    /// and Windows refuses to remove a read-only file or folder: without this, a folder that is no
+    /// longer staged would never go.
+    /// </summary>
+    private static void Remove(string path, Action<string> delete)
+    {
+        FileAttributes attributes = File.GetAttributes(path);
+        if (attributes.HasFlag(FileAttributes.ReadOnly))
+        {
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        }
+        delete(path);
     }
 
     /// <summary>A removal that fails names the file.</summary>

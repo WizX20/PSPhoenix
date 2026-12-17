@@ -227,6 +227,64 @@ public sealed class FolderPublisherTests : IDisposable
     }
 
     [Fact]
+    public void Removes_read_only_files_and_folders_as_OneDrive_marks_them()
+    {
+        // OneDrive marks every folder it syncs read-only; Windows then refuses to remove it.
+        // Elsewhere the flag maps to the write permission, and a folder without it keeps its files.
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the read-only flag on a folder only means this on Windows");
+        Stage("kept.txt", "one");
+        Stage("skills/gone/scripts/run.py", "two");
+        Publish();
+        Unstage("skills/gone/scripts/run.py");
+        string skills = Path.Combine(Destination, "skills");
+        File.SetAttributes(Path.Combine(skills, "gone", "scripts", "run.py"), FileAttributes.ReadOnly);
+        foreach (string folder in new[] { skills, Path.Combine(skills, "gone"), Path.Combine(skills, "gone", "scripts") })
+        {
+            File.SetAttributes(folder, File.GetAttributes(folder) | FileAttributes.ReadOnly);
+        }
+
+        PublishResult result = Publish();
+
+        result.Should().Be(new PublishResult(Written: 0, Unchanged: 1, Removed: 1, Files: 1));
+        DestinationFiles().Should().Equal("kept.txt");
+        Directory.Exists(skills).Should().BeFalse();
+    }
+
+    [Fact]
+    public void An_empty_folder_that_will_not_go_does_not_keep_the_files_from_being_published()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps the current folder from being removed");
+        Stage("kept.txt", "one");
+        Stage("stuck/old.txt", "two");
+        Publish();
+        Unstage("stuck/old.txt");
+        Stage("kept.txt", "changed");
+        Stage("new.txt", "three");
+        string stuck = Path.Combine(Destination, "stuck");
+        string current = Directory.GetCurrentDirectory();
+        PublishResult result;
+        try
+        {
+            // The process's current folder is held open: Windows will not remove it.
+            Directory.SetCurrentDirectory(stuck);
+            result = Publish();
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(current);
+        }
+
+        result.Should().Be(new PublishResult(Written: 2, Unchanged: 0, Removed: 1, Files: 2));
+        DestinationFiles().Should().Equal("kept.txt", "new.txt");
+        Published("kept.txt").Should().Be("changed");
+        Directory.Exists(stuck).Should().BeTrue();
+
+        // The next run removes it.
+        Publish();
+        Directory.Exists(stuck).Should().BeFalse();
+    }
+
+    [Fact]
     public void SameContent_compares_the_length_first_and_the_hashes_only_then()
     {
         string source = temp.Write("a/file.txt", "abc");
