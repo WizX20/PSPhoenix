@@ -34,7 +34,7 @@ public sealed class PhxStateTests : IDisposable
         FileTracker tracker = state.Tracker("claude");
         tracker.HasChanged(file);
         state.Succeeded("claude", Started, tracker);
-        state.Failed("repos", "boom");
+        state.Failed("repos", "boom", Started);
         state.PublishInto(@"D:\Target\Box");
         state.PublishedHashes("claude")["memory/a.md"] = "CD";
         state.Refs[@"C:\Repos\r"] = "EF";
@@ -179,7 +179,7 @@ public sealed class PhxStateTests : IDisposable
 
         FileTracker second = state.Tracker("claude");
         second.Known.Should().ContainKey(file);
-        state.Failed("claude", "disk full");
+        state.Failed("claude", "disk full", Started.AddHours(1));
 
         state.Providers["claude"].Should().BeEquivalentTo(new ProviderState(Started, "failed: disk full", []));
         state.Files["claude"].Should().ContainKey(file);
@@ -191,7 +191,7 @@ public sealed class PhxStateTests : IDisposable
     {
         PhxState state = new();
         state.Succeeded("claude", Started, state.Tracker("claude"), ["memory/a.md line 3: a GitHub token"]);
-        state.Failed("claude", "boom");
+        state.Failed("claude", "boom", Started.AddHours(1));
 
         state.Providers["claude"].Withheld.Should().Equal("memory/a.md line 3: a GitHub token");
         state.Save(StatePath);
@@ -218,6 +218,56 @@ public sealed class PhxStateTests : IDisposable
 
         state.Files["claude"].Keys.Should().Equal(kept);
         state.Providers["claude"].LastRun.Should().Be(Started.AddHours(1));
+    }
+
+    [Fact]
+    public void Counts_the_runs_in_a_row_a_provider_fails_in_until_it_succeeds()
+    {
+        PhxState state = new();
+        state.Failed("claude", "access denied", Started);
+        // Failing to back up and to publish in one run counts once.
+        state.Failed("claude", "still denied", Started);
+        state.Failing["claude"].Should().Be(new FailureRecord(Started, Started, 1, "still denied"));
+
+        state.Failed("claude", "denied again", Started.AddHours(6));
+        state.CountFailure("run", "target not found", Started.AddHours(6));
+
+        state.Failing["claude"].Should().Be(new FailureRecord(Started, Started.AddHours(6), 2, "denied again"));
+        state.Failing["run"].Runs.Should().Be(1);
+        state.Save(StatePath);
+        PhxState read = PhxState.Load(StatePath);
+        read.Failing["claude"].Should().Be(new FailureRecord(Started, Started.AddHours(6), 2, "denied again"));
+        read.Failing["claude"].Since.Kind.Should().Be(DateTimeKind.Utc);
+
+        read.Succeeded("claude", Started.AddHours(12), read.Tracker("claude"));
+        read.ClearFailure("run");
+        read.Failing.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Saves_and_reads_back_when_each_notice_was_last_written()
+    {
+        PhxState state = new();
+        state.Notices["failed:claude"] = Started;
+
+        state.Save(StatePath);
+        PhxState read = PhxState.Load(StatePath);
+
+        read.Notices.Should().Equal(new Dictionary<string, DateTime> { ["failed:claude"] = Started });
+        read.Notices["failed:claude"].Kind.Should().Be(DateTimeKind.Utc);
+    }
+
+    [Fact]
+    public void A_state_written_before_failures_were_counted_has_none()
+    {
+        File.WriteAllText(temp.Write("state/state.json", ""), """
+            {"version":1,"failing":{"claude":null,"repos":{"since":"2026-10-12T08:00:00Z","last":"2026-10-12T08:00:00Z","runs":0}}}
+            """);
+
+        PhxState state = PhxState.Load(StatePath);
+
+        state.Failing.Should().BeEmpty();
+        state.Notices.Should().BeEmpty();
     }
 
     [Fact]

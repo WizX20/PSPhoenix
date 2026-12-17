@@ -368,12 +368,25 @@ function Invoke-PhxInit {
         # all the way changes nothing.
         $schedule = $false
         $registered = $null
+        $noticesWere = Test-PhxNoticesOn
+        $notices = $noticesWere
         if ($canSchedule) {
             $registered = Get-PhxScheduledTask
             $default = if ([IO.File]::Exists($configPath)) { [bool]$registered } else { $true }
             Write-PhxInitStep 'Schedule' 'Back up in the background?' "a Task Scheduler task runs phx hidden, at below-normal priority, 5 minutes after logon and every $interval; phx schedule off stops it"
             $schedule = Read-PhxInitYesNo -Prompt '  In the background?' -Default $default
             Write-PhxInitDone $(if ($schedule) { "in the background, every $interval" } else { 'not in the background - phx run backs up by hand, phx schedule on turns it on later' })
+            # A background run that keeps failing says so in a new window (phx notices) - nobody
+            # types phx status while all seems well. Asked only for a background run; the default
+            # is what is so now, on for a first init.
+            if ($schedule) {
+                $noticesDefault = if ([IO.File]::Exists($configPath)) { $noticesWere } else { $true }
+                $notices = Read-PhxInitYesNo -Prompt '  And a line in a new PowerShell window when a backup keeps failing?' -Default $noticesDefault -Help @(
+                    "phx adds a few lines to $(Get-PhxProfilePath) that print a notice the background run left, at most once a day"
+                    'they read a small file - they do not load PSPhoenix, and nothing goes online; phx notices off removes them'
+                )
+                Write-PhxInitDone $(if ($notices) { 'a new window says when a backup keeps failing' } else { 'no notices - phx status shows how the runs went, phx notices on turns them on' })
+            }
         }
 
         Write-PhxInitHeading 'Summary'
@@ -389,6 +402,7 @@ function Invoke-PhxInit {
         Write-Host "  secrets   $(Format-PhxRecipient $secret.Recipient)   $keyNote"
         Write-Host "  interval  $interval"
         if ($canSchedule) { Write-Host "  schedule  $(if ($schedule) { 'on' } else { 'off - phx schedule on later' })" }
+        if ($canSchedule) { Write-Host "  notices   $(if ($notices) { 'on' } else { 'off - phx notices on later' })" }
         if (-not (Read-PhxInitYesNo -Prompt "Save to ${configPath}?")) { throw [OperationCanceledException]::new('not confirmed') }
     }
     catch [OperationCanceledException] {
@@ -415,6 +429,10 @@ function Invoke-PhxInit {
             if (-not $registered -or @(Get-PhxScheduleProblem -Task $registered -Config $config).Count) { Enable-PhxSchedule; $enabled = $true }
         }
         elseif ($registered) { Disable-PhxSchedule }
+        if ($notices -ne $noticesWere) {
+            Set-PhxNotices -On $notices
+            Write-Host "$(if ($notices) { 'notices on: added to' } else { 'notices off: removed from' }) $(Get-PhxProfilePath)" -ForegroundColor Green
+        }
     }
     finally {
         if ($secret.Identity) {

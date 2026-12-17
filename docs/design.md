@@ -534,7 +534,8 @@ One target can hold several machines side by side; restore picks one.
   changed", not an error: per provider when it last ran; per provider and source file its size,
   mtime and SHA-256 - kept only when the provider's run succeeded, so a run that failed half-way
   cannot make a change look handled; per published snapshot file the SHA-256 it was published with,
-  and into which snapshot folder; per repository a hash of its refs.
+  and into which snapshot folder; per repository a hash of its refs; what is failing and when each
+  notice was last written (see [Notices](#notices)).
 - A run compares size and mtime first, hashes only on a difference, copies only on a changed hash.
   A file touched but not changed is hashed once and does not count as changed.
 - **The staging folder stays between runs.** Each provider's stager records, per staged file, its
@@ -614,6 +615,8 @@ phx status                        last run, changes, pending review items, local
 phx review                        decide on pending gitignored candidates (see Gitignored files)
 phx logs [<n>|errors]             the last runs, one run's log, recent warnings and errors
 phx logs verbose on|off           the detail of every run in its log (see Logging)
+phx notices on|off                a line in a new PowerShell window when a backup keeps failing
+                                  (see Notices)
 phx scan                          re-discover repositories under the roots
 phx roots add|rm|list             manage roots; add takes -Depth <n> (1-10, default 3); roots
                                   may not overlap - discovery would see repositories twice
@@ -658,7 +661,9 @@ numbers, a label or a path.
    run backs up only what no remote has, and that a run with nothing changed takes seconds and
    writes nothing.
 8. **Schedule** (Windows): whether to run in the background - hidden, at below-normal priority, 5
-   minutes after logon and on the interval; `phx schedule off` stops it.
+   minutes after logon and on the interval; `phx schedule off` stops it. With the background run on,
+   it also asks whether a new PowerShell window should say when a backup keeps failing (`phx
+   notices`, see [Notices](#notices)) - on for a first init, else what is so now.
 
 Once saved, it shows how many gitignored files wait for a decision and offers the review (`phx
 review`), which saves each answer itself - `q` there leaves the saved set-up as it is - and ends
@@ -687,6 +692,31 @@ even when it fails half-way, and `phx status` shows when it was, whether it fail
 log is. `phx-task.ps1` exits 1 when the run failed, but under `conhost --headless` the Task
 Scheduler only sees conhost's own result - the state is where the outcome is read.
 
+### Notices
+
+A background run that keeps failing must not go unnoticed: nobody types `phx status` while all
+seems well. So every run leaves what needs attention where people look - a new PowerShell window.
+
+- **What:** a provider, or the run itself, that failed **two runs in a row** or more (one failure
+  can be a passing glitch). The state counts it (`failing`: since when, how many runs, why the last
+  time - a provider that fails to back up and to publish in one run counts once); a run it
+  succeeds in takes it out. A run that fails before it reads the state - no config, a missing
+  target - is not counted.
+- **Where:** every run writes `notice.txt` next to the state, one notice a line as
+  `<key><TAB><text>`, and removes it when nothing is due:
+  `phx: the backup of claude has failed since 4 Dec (14 runs in a row) - phx status`.
+- **How often:** a notice nobody saw yet stays, its text brought up to date; one that was seen
+  comes back a day after it was last written, at the soonest (`notices` in the state). Once fixed,
+  its record goes too, so the next failure is said at once.
+- **Shown by:** `phx notices on` puts a marked block in the profile of every PowerShell host of the
+  user (`$PROFILE.CurrentUserAllHosts`); `phx notices off` takes exactly that block out, the rest
+  of the profile and its line endings as they were. The block prints `notice.txt` in grey without
+  the keys and removes it. It never imports PSPhoenix - that would load the engine into every
+  window, and an update would then trip every open one (#98) - and never goes online: it reads one
+  small file.
+- `phx status` shows what is failing (`failing  claude - 14 runs in a row since 4 Dec: <why>`) and
+  whether notices are on, and removes `notice.txt`: what it said is on screen. It does not write
+  the state - a run may be saving it.
 ### Logging
 
 A line in a run's log is `<UTC time> [<source>] <text>`: the source is `run`, `scan` or a provider.
