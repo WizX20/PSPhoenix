@@ -19,14 +19,21 @@ public sealed record ProviderState(DateTime? LastRun, string? LastResult, IReadO
 /// <param name="Log">Its log file.</param>
 public sealed record RunRecord(DateTime At, IReadOnlyList<string> Providers, IReadOnlyList<string> Failed, string? Log);
 
+/// <summary>Something that has failed every run since a first failure: a provider, or the run itself.</summary>
+/// <param name="Since">The start of the first run in a row it failed in, in UTC.</param>
+/// <param name="Last">The start of the last run it failed in, in UTC.</param>
+/// <param name="Runs">How many runs in a row it failed in.</param>
+/// <param name="Message">Why it failed the last time.</param>
+public sealed record FailureRecord(DateTime Since, DateTime Last, int Runs, string? Message);
+
 /// <summary>
 /// The state (docs/design.md -> Change detection and resource use): machine-local, never backed up,
 /// and never needed for correctness - a missing or broken state only means "everything changed",
 /// never an error. It holds the last run; per provider when it last ran; per provider and source
 /// file its size, mtime and SHA-256 (two providers reading one file each keep their own view); per
 /// published snapshot file the SHA-256 it was published with, and into which snapshot folder, so
-/// publishing need not read the target back; and per repository a hash of its refs, for the wip
-/// provider (M4).
+/// publishing need not read the target back; per repository a hash of its refs, for the wip
+/// provider (M4); and what is failing and when each notice was last written, for notice.txt.
 /// </summary>
 /// <remarks>
 /// <c>state.json</c> is the JSON of this class, property names in camelCase, keys as they are.
@@ -69,6 +76,15 @@ public sealed class PhxState
     /// <summary>Per repository (its path), a hash of its refs.</summary>
     public Dictionary<string, string> Refs { get; } = PathComparison.NewDictionary<string>();
 
+    /// <summary>
+    /// What is failing: per provider - or <c>run</c>, the run itself - since when and in how many
+    /// runs in a row. A run it succeeds in takes it out.
+    /// </summary>
+    public Dictionary<string, FailureRecord> Failing { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Per notice (its key), when a run last put it in <c>notice.txt</c>, in UTC.</summary>
+    public Dictionary<string, DateTime> Notices { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The change detection for a provider's run, starting from what its last successful run saw.</summary>
     public FileTracker Tracker(string provider) => new(Files.GetValueOrDefault(provider));
 
@@ -96,17 +112,36 @@ public sealed class PhxState
         ArgumentNullException.ThrowIfNull(files);
         Providers[provider] = new ProviderState(started.ToUniversalTime(), "ok", withheld?.ToArray() ?? []);
         Files[provider] = files.Seen;
+        Failing.Remove(provider);
     }
 
     /// <summary>
-    /// A provider failed: its last run stays the last one it succeeded in - it is due again at once -
-    /// and what its last successful run saw, and held back, stays as it was.
+    /// A provider failed in the run that started at <paramref name="started"/>: its last run stays
+    /// the last one it succeeded in - it is due again at once - and what its last successful run
+    /// saw, and held back, stays as it was. It counts as failing (<see cref="Failing"/>).
     /// </summary>
-    public void Failed(string provider, string message)
+    public void Failed(string provider, string message, DateTime started)
     {
         ProviderState? last = Providers.GetValueOrDefault(provider);
         Providers[provider] = new ProviderState(last?.LastRun, $"failed: {message}", last?.Withheld ?? []);
+        CountFailure(provider, message, started);
     }
+
+    /// <summary>
+    /// <paramref name="name"/> failed in the run that started at <paramref name="started"/>: one
+    /// more run in a row, the first one when it was not failing. A run counts once, however often
+    /// it fails the same thing.
+    /// </summary>
+    public void CountFailure(string name, string message, DateTime started)
+    {
+        DateTime at = started.ToUniversalTime();
+        Failing[name] = Failing.TryGetValue(name, out FailureRecord? last)
+            ? new FailureRecord(last.Since, at > last.Last ? at : last.Last, at > last.Last ? last.Runs + 1 : last.Runs, message)
+            : new FailureRecord(at, at, 1, message);
+    }
+
+    /// <summary><paramref name="name"/> did not fail this time: it is not failing any more.</summary>
+    public void ClearFailure(string name) => Failing.Remove(name);
 
     /// <summary>
     /// Publishing goes into <paramref name="snapshot"/>: hashes published into another folder must
@@ -190,6 +225,10 @@ public sealed class PhxState
 
         public Dictionary<string, Dictionary<string, StagedRecord?>?>? Staged { get; set; }
 
+        public Dictionary<string, FailureRecord?>? Failing { get; set; }
+
+        public Dictionary<string, DateTime>? Notices { get; set; }
+
         public static Document From(PhxState state) => new()
         {
             Version = CurrentVersion,
@@ -200,6 +239,8 @@ public sealed class PhxState
             PublishedTo = state.PublishedTo,
             Refs = state.Refs.ToDictionary(entry => entry.Key, entry => (string?)entry.Value),
             Staged = state.Staged.ToDictionary(entry => entry.Key, entry => (Dictionary<string, StagedRecord?>?)entry.Value.ToDictionary(file => file.Key, file => (StagedRecord?)file.Value)),
+            Failing = state.Failing.ToDictionary(entry => entry.Key, entry => (FailureRecord?)entry.Value),
+            Notices = new Dictionary<string, DateTime>(state.Notices),
         };
 
         public PhxState ToState()
@@ -247,6 +288,17 @@ public sealed class PhxState
                 {
                     state.Refs[path] = hash;
                 }
+            }
+            foreach ((string name, FailureRecord? failure) in Failing ?? [])
+            {
+                if (failure is not null && failure.Runs > 0)
+                {
+                    state.Failing[name] = failure with { Since = Utc(failure.Since), Last = Utc(failure.Last) };
+                }
+            }
+            foreach ((string key, DateTime at) in Notices ?? [])
+            {
+                state.Notices[key] = Utc(at);
             }
             return state;
         }

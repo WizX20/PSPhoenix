@@ -84,11 +84,14 @@ phx review               # decide on what is still pending - check boxes, a = ac
 phx run                  # one backup now
 phx status               # what is set up, the last run, and what needs attention
 phx logs                 # the last runs, the scheduled ones included; phx logs verbose on for their detail
+phx notices on           # a grey line in a new PowerShell window when a backup keeps failing
 ```
 
 Then look in `<target>\<machine>`: one folder per provider, `phoenix.json`, your config, and the passphrase-protected copy of your age key. A second `phx run` with nothing changed writes nothing and says how many files it did not read again.
 
-To undo: `phx schedule off`, then remove the target folder, `%APPDATA%\PSPhoenix` (the config) and `%LOCALAPPDATA%\PSPhoenix` (the state).
+The background run works unseen, so `phx notices on` (`phx init` asks) lets a new PowerShell window say when a backup has failed two runs in a row or more - at most once a day, until it works again. It adds a few marked lines to your profile that print a small file the run leaves; they do not load PSPhoenix and nothing goes online. `phx notices off` takes them out again.
+
+To undo: `phx notices off` and `phx schedule off`, then remove the target folder, `%APPDATA%\PSPhoenix` (the config) and `%LOCALAPPDATA%\PSPhoenix` (the state).
 
 ## Help: `phx help`
 
@@ -110,6 +113,7 @@ USAGE:
   phx review                      decide which gitignored files to back up
   phx logs [<n>|errors]           the last runs; one run's log; what went wrong lately
   phx logs verbose on|off         the detail of every run in its log, kept 7 days
+  phx notices on|off              a line in a new PowerShell window when a backup keeps failing
   phx restore [-From <target>]    rebuild this machine from a snapshot                 (M6)
   phx providers                   what gets backed up on this platform
   phx version                     module version

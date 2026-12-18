@@ -1,7 +1,7 @@
 # phx status (docs/design.md -> Commands): what PSPhoenix knows about this machine and what needs
 # attention. Reads the config, the last scan and `gh auth status`; writes nothing but a probe file
-# in the target, removed at once. Only a config it cannot read stops it: any other problem is a
-# warning line, counted at the end.
+# in the target, removed at once, and it removes notice.txt: what that said is on screen now. Only
+# a config it cannot read stops it: any other problem is a warning line, counted at the end.
 
 function Format-PhxRecipient {
     # An age recipient, shortened for a status line: age1qyqszqgp...3290gq.
@@ -121,6 +121,18 @@ function Show-PhxStatus {
     if (-not $at) { & $line 'last run' 'none yet - phx run' }
     elseif (@($last.failed).Count) { & $line 'last run' "$(Format-PhxAge $at) - failed: $(@($last.failed) -join ', ') - log: $($last.log)" -Warn }
     else { & $line 'last run' "$(Format-PhxAge $at) - $(@($last.providers).Count) provider(s), all fine" }
+    # What failed more than the last run: since when, and why the last time.
+    foreach ($name in @($state.Failing.Keys | Sort-Object)) {
+        $failure = $state.Failing[$name]
+        if ($failure.Runs -lt $script:PhxNoticeAfterRuns) { continue }
+        $what = if ($name -eq 'run') { 'the run' } else { $name }
+        & $line 'failing' "$what - $($failure.Runs) runs in a row since $(Format-PhxNoticeDate -Utc $failure.Since): $($failure.Message)" -Warn
+    }
+    $profilePath = Get-PhxProfilePath
+    if (Test-PhxNoticesOn) { & $line 'notices' "on - a new PowerShell window says when a backup keeps failing ($profilePath)" }
+    else { & $line 'notices' 'off - phx notices on: a new PowerShell window says when a backup keeps failing' }
+    # Everything a notice would say is on this screen: it counts as seen.
+    Clear-PhxNoticeFile
     # Secrets: encrypted to the age key in the config. Without one, a file with a secret is held
     # back - not in the snapshot - and the last run's list says which.
     $recipient = $config.secrets.recipient
