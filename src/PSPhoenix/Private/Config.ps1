@@ -18,6 +18,9 @@ function New-PhxDefaultConfig {
         files     = [ordered]@{ maxKB = 1024; include = @(); secret = @(); exclude = @(); repos = [ordered]@{} }
         # verbose: the detail of every run in its log, kept keepDays days (phx logs verbose on).
         logging   = [ordered]@{ verbose = $false; keepDays = 7 }
+        # notify: ask GitHub for a newer PSPhoenix at most once a day, from a run (phx update notify on|off);
+        # not set until the user chooses - until then nothing goes online.
+        updates   = [ordered]@{ notify = $null }
     }
 }
 
@@ -71,6 +74,8 @@ function Read-PhxConfig {
     if (($merged.logging.keepDays -isnot [int] -and $merged.logging.keepDays -isnot [long]) -or $merged.logging.keepDays -lt 1 -or $merged.logging.keepDays -gt 365) {
         throw "config ${path}: logging.keepDays must be a whole number of days, 1 to 365"
     }
+    if ($merged.updates -isnot [System.Collections.IDictionary]) { throw "config ${path}: updates must be an object" }
+    if ($null -ne $merged.updates.notify -and $merged.updates.notify -isnot [bool]) { throw "config ${path}: updates.notify must be true or false" }
     # The machine name becomes a folder in the target: ..\x must not lead out of it.
     if ($merged.machine -isnot [System.Collections.IDictionary]) { throw "config ${path}: machine must be an object" }
     if ($merged.machine.name -and -not (Test-PhxMachineName "$($merged.machine.name)")) { throw "config ${path}: machine name '$($merged.machine.name)' is not a folder name - letters, digits, dot, dash, underscore" }

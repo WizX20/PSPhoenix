@@ -85,6 +85,12 @@ public sealed class PhxState
     /// <summary>Per notice (its key), when a run last put it in <c>notice.txt</c>, in UTC.</summary>
     public Dictionary<string, DateTime> Notices { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>When PSPhoenix last asked GitHub for its latest release, in UTC; never yet when none.</summary>
+    public DateTime? UpdateCheckedAt { get; set; }
+
+    /// <summary>The latest release GitHub named then (<c>0.4.1</c>); none when it could not say.</summary>
+    public string? LatestRelease { get; set; }
+
     /// <summary>The change detection for a provider's run, starting from what its last successful run saw.</summary>
     public FileTracker Tracker(string provider) => new(Files.GetValueOrDefault(provider));
 
@@ -229,6 +235,10 @@ public sealed class PhxState
 
         public Dictionary<string, DateTime>? Notices { get; set; }
 
+        public DateTime? UpdateCheckedAt { get; set; }
+
+        public string? LatestRelease { get; set; }
+
         public static Document From(PhxState state) => new()
         {
             Version = CurrentVersion,
@@ -241,6 +251,8 @@ public sealed class PhxState
             Staged = state.Staged.ToDictionary(entry => entry.Key, entry => (Dictionary<string, StagedRecord?>?)entry.Value.ToDictionary(file => file.Key, file => (StagedRecord?)file.Value)),
             Failing = state.Failing.ToDictionary(entry => entry.Key, entry => (FailureRecord?)entry.Value),
             Notices = new Dictionary<string, DateTime>(state.Notices),
+            UpdateCheckedAt = state.UpdateCheckedAt,
+            LatestRelease = state.LatestRelease,
         };
 
         public PhxState ToState()
@@ -254,6 +266,8 @@ public sealed class PhxState
                     Failed = Names(LastRun.Failed),
                 },
                 PublishedTo = PublishedTo,
+                UpdateCheckedAt = UpdateCheckedAt is { } checkedAt ? Utc(checkedAt) : null,
+                LatestRelease = LatestRelease,
             };
             foreach ((string name, ProviderState? provider) in Providers ?? [])
             {

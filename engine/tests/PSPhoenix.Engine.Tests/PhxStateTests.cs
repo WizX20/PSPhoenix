@@ -258,6 +258,20 @@ public sealed class PhxStateTests : IDisposable
     }
 
     [Fact]
+    public void Saves_and_reads_back_the_last_update_check()
+    {
+        PhxState state = new() { UpdateCheckedAt = Started, LatestRelease = "0.4.1" };
+
+        state.Save(StatePath);
+        PhxState read = PhxState.Load(StatePath);
+
+        read.UpdateCheckedAt.Should().Be(Started);
+        read.UpdateCheckedAt!.Value.Kind.Should().Be(DateTimeKind.Utc);
+        read.LatestRelease.Should().Be("0.4.1");
+        new PhxState().UpdateCheckedAt.Should().BeNull();
+    }
+
+    [Fact]
     public void A_state_written_before_failures_were_counted_has_none()
     {
         File.WriteAllText(temp.Write("state/state.json", ""), """

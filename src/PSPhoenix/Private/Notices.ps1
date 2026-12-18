@@ -1,7 +1,8 @@
 # Notices (docs/design.md -> Notices): what needs attention, said where people look - a new
 # PowerShell window - instead of only in phx status, which nobody types while the background run
-# goes well. Every run writes notice.txt next to the state, one notice a line as
-# "<key><TAB><text>", and removes it when nothing is due. phx notices on puts a few lines in the
+# goes well, and that a newer PSPhoenix is out (Updates.ps1). Every run writes notice.txt next to
+# the state, one notice a line as "<key><TAB><text>", and removes it when nothing is due. phx
+# notices on puts a few lines in the
 # profile that print the file and remove it: they never import this module - that would load the
 # engine into every window (#98) - and never go online.
 
@@ -34,8 +35,13 @@ function Format-PhxNoticeDate {
 
 function Get-PhxActiveNotice {
     # What needs attention now, each a key, a line of text and how often it may come back: a
-    # provider - or the run itself - that failed $script:PhxNoticeAfterRuns runs in a row or more.
-    param([Parameter(Mandatory)][PSPhoenix.Engine.PhxState]$State, [datetime]$Now = [DateTime]::UtcNow)
+    # provider - or the run itself - that failed $script:PhxNoticeAfterRuns runs in a row or more,
+    # and - with -Updates (phx update notify on) - a newer PSPhoenix, once a week.
+    param([Parameter(Mandatory)][PSPhoenix.Engine.PhxState]$State, [datetime]$Now = [DateTime]::UtcNow, [switch]$Updates)
+    $newer = if ($Updates) { Get-PhxNewerRelease -State $State }
+    if ($newer) {
+        [pscustomobject]@{ Key = "update:$newer"; Text = "phx: PSPhoenix $newer is out (you have $(Get-PhxVersion)) - $(Get-PhxUpdateCommand (Get-PhxInstallMethod))"; Every = $script:PhxUpdateNoticeEvery }
+    }
     foreach ($name in @($State.Failing.Keys | Sort-Object)) {
         $failure = $State.Failing[$name]
         if ($failure.Runs -lt $script:PhxNoticeAfterRuns) { continue }
@@ -62,8 +68,8 @@ function Update-PhxNoticeFile {
     # file stays (with its text brought up to date); one that is not is added when it was not
     # written in the last $_.Every; one that no longer applies goes, and so does its record in the
     # state, so the next failure is said at once. Nothing left: no file.
-    param([Parameter(Mandatory)][PSPhoenix.Engine.PhxState]$State, [datetime]$Now = [DateTime]::UtcNow)
-    $active = @(Get-PhxActiveNotice -State $State -Now $Now)
+    param([Parameter(Mandatory)][PSPhoenix.Engine.PhxState]$State, [datetime]$Now = [DateTime]::UtcNow, [switch]$Updates)
+    $active = @(Get-PhxActiveNotice -State $State -Now $Now -Updates:$Updates)
     $waiting = Read-PhxNoticeFile
     $lines = foreach ($notice in $active) {
         $written = [datetime]::MinValue
