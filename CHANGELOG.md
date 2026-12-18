@@ -6,6 +6,12 @@ New entries go in [changelog.d/](changelog.d/README.md), one file per pull reque
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-17
+
+### Fixed
+
+- fix: run - a folder no longer backed up is removed from a OneDrive snapshot too; OneDrive marks its folders read-only, and that failed every following run of the provider (Access to the path is denied), so the provider's backup stood still
+
 ## [0.3.2] - 2026-10-27
 
 ### Added

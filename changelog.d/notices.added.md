@@ -1,0 +1,1 @@
+- feat: `phx notices on|off` - a new PowerShell window says when a backup has failed two runs in a row or more, at most once a day, until it works again; a few marked lines in the profile print a file the run leaves, without loading PSPhoenix or going online. `phx init` asks with the background run, `phx status` shows what is failing since when

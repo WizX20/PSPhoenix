@@ -144,9 +144,17 @@ function Invoke-PhxRun {
     $lock = Open-PhxRunLock
     $script:PhxRunVerbose = $config.logging.verbose -eq $true
     $script:PhxRunLog = New-PhxRunLog -KeepDays $(if ($script:PhxRunVerbose) { $config.logging.keepDays } else { 0 })
+    # What this run wrote is told from what an earlier one left by the file system's own clock - the
+    # time it gave the run log, created just now - and not by [DateTime]::UtcNow: it stamps files
+    # with a coarser clock (to about 16 ms on Windows), so a file written just after a start taken
+    # from UtcNow can carry an earlier time, and would be pruned as left over.
+    $script:PhxRunWrittenFrom = [IO.File]::GetLastWriteTimeUtc($script:PhxRunLog)
     $state = $null
+    $runError = $null
     try {
         $started = [DateTime]::UtcNow
+        # Read first: a run that fails from here on is recorded - and counted - all the same.
+        $state = Read-PhxState
         if (-not $config.machine.id) {
             # A config from before machine ids (M1): this installation gets one now.
             $config.machine = [ordered]@{ name = Get-PhxMachineName $config; id = [guid]::NewGuid().ToString() }
@@ -155,7 +163,6 @@ function Invoke-PhxRun {
         $snapshot = Get-PhxSnapshotPath $config
         $info = Assert-PhxSnapshotWritable -Path $snapshot -Config $config
         Write-PhxRunLine "phx run $(Get-PhxVersion) -> $snapshot" Green
-        $state = Read-PhxState
         if (@($config.roots).Count -and (Test-PhxScanDue -Cache (Read-PhxRepoCache -Quiet) -Config $config)) {
             Write-PhxRunLine 'scan: discovery is due'
             # A scan that fails leaves the last one in place: the providers can still run from it.
@@ -184,7 +191,7 @@ function Invoke-PhxRun {
                 # Then the last secret check on what it staged, whichever way it got there.
                 Invoke-PhxLogged -Source $name -Action {
                     & $entry.Backup $context
-                    try { $context.Stager.Prune($started) | Out-Null }
+                    try { $context.Stager.Prune($script:PhxRunWrittenFrom) | Out-Null }
                     catch [System.Management.Automation.MethodInvocationException] { throw $_.Exception.InnerException }
                     Remove-PhxStagedSecret -Context $context
                 } | Out-Null
@@ -199,7 +206,7 @@ function Invoke-PhxRun {
                 $message = Hide-PhxSecret $_.Exception.Message
                 Write-PhxRunLine "  ${name} failed: $message" Red
                 $failed.Add($name)
-                $state.Failed($name, $message)
+                $state.Failed($name, $message, $started)
             }
         }
         $results = if ($succeeded.Count) { Publish-PhxSnapshot -Config $config -Provider @($succeeded) -State $state -Stagers $stagers -Info $info } else { @{} }
@@ -209,7 +216,7 @@ function Invoke-PhxRun {
                 # Its last snapshot stays as it was; the next run tries again.
                 Write-PhxRunLine "  $name failed to publish: $($result.Error)" Red
                 $failed.Add($name)
-                $state.Failed($name, $result.Error)
+                $state.Failed($name, $result.Error, $started)
                 continue
             }
             # Its last run is the start of this one; what it saw is what its next run compares with.
@@ -230,7 +237,8 @@ function Invoke-PhxRun {
         Write-PhxRunLine "done in ${seconds}s: $($succeeded.Count) provider(s) - log: $script:PhxRunLog" Green
     }
     catch {
-        Write-PhxRunLog -Message "failed: $(Hide-PhxSecret $_.Exception.Message)"
+        $runError = Hide-PhxSecret $_.Exception.Message
+        Write-PhxRunLog -Message "failed: $runError"
         throw
     }
     finally {
@@ -239,10 +247,16 @@ function Invoke-PhxRun {
         if ($state) {
             if (-not $state.LastRun -or $state.LastRun.At -lt $started) {
                 $state.LastRun = [PSPhoenix.Engine.RunRecord]::new($started, [string[]]@(), [string[]]@('run'), $script:PhxRunLog)
+                $state.CountFailure('run', $runError, $started)
             }
+            else { $state.ClearFailure('run') }
+            # What keeps failing, said in a new window (phx notices on). Never a reason to fail.
+            try { Update-PhxNoticeFile -State $state }
+            catch { Write-PhxRunLog -Message "warning: notice.txt: $($_.Exception.Message)" }
             Save-PhxState $state
         }
         $script:PhxRunLog = $null
+        $script:PhxRunWrittenFrom = $null
         $script:PhxRunVerbose = $false
         $lock.Dispose()
     }

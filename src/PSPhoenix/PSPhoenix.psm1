@@ -47,7 +47,7 @@ foreach ($folder in 'Private', 'Providers') {
 $script:PhxPlanned = [ordered]@{
     restore  = 'M6'
 }
-$script:PhxCommands = @($script:PhxPlanned.Keys) + @('init', 'status', 'run', 'review', 'schedule', 'logs', 'roots', 'scan', 'providers', 'version', 'help')
+$script:PhxCommands = @($script:PhxPlanned.Keys) + @('init', 'status', 'run', 'review', 'schedule', 'logs', 'notices', 'roots', 'scan', 'providers', 'version', 'help')
 
 function Get-PhxVersion { (Get-Module PSPhoenix).Version }
 
@@ -70,6 +70,7 @@ USAGE:
   phx review                      decide which gitignored files to back up
   phx logs [<n>|errors]           the last runs; one run's log; what went wrong lately
   phx logs verbose on|off         the detail of every run in its log, kept 7 days
+  phx notices on|off              a line in a new PowerShell window when a backup keeps failing
   phx restore [-From <target>]    rebuild this machine from a snapshot                 (M6)
   phx providers                   what gets backed up on this platform
   phx version                     module version
@@ -140,6 +141,7 @@ function phx {
             'review' { Invoke-PhxReview }
             'schedule' { Invoke-PhxScheduleCommand -Action $Arg -Every $Every }
             'logs' { Invoke-PhxLogsCommand -Action $Arg -Value $Arg2 }
+            'notices' { Invoke-PhxNotices -Value $Arg }
             'providers' { Show-PhxProviders }
             'version' { Write-Host "PSPhoenix $(Get-PhxVersion)" }
         }

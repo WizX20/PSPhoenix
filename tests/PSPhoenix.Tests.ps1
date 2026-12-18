@@ -69,6 +69,8 @@ BeforeAll {
     Mock Get-PhxScheduledTask -ModuleName PSPhoenix { }
     Mock Register-PhxScheduledTask -ModuleName PSPhoenix { $script:SchedulerLeaks.Add('register'); throw 'a test reached the Task Scheduler' }
     Mock Unregister-PhxScheduledTask -ModuleName PSPhoenix { $script:SchedulerLeaks.Add('unregister'); throw 'a test reached the Task Scheduler' }
+    # Nor the real PowerShell profile: phx notices and phx init write one in the test home instead.
+    Mock Get-PhxProfilePath -ModuleName PSPhoenix { Join-Path $env:APPDATA 'PowerShell/profile.ps1' }
     # Nor the console's keys: a choice list asks for typed answers, which the tests script through
     # Read-PhxAnswer. A test of the arrow keys turns it on and scripts Read-PhxKey.
     Mock Test-PhxChoiceConsole -ModuleName PSPhoenix { $false }
@@ -2673,8 +2675,8 @@ Describe 'init' {
         $personal = Join-Path $script:InitWork 'Personal'
         Set-Content -LiteralPath (Join-Path $personal '.gitignore') -Value 'local.env'
         Set-Content -LiteralPath (Join-Path $personal 'local.env') -Value 'A=1'
-        # roots, two accounts, target, machine, interval, schedule?, save?, review now?, include it
-        Set-TestAnswer '' '' '' '' '' '1h' '' '' 'y' 'i 1'
+        # roots, two accounts, target, machine, interval, schedule?, notices?, save?, review now?, include it
+        Set-TestAnswer '' '' '' '' '' '1h' '' '' '' 'y' 'i 1'
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $output | Should -Match '(?s)saved .*1 gitignored file\(s\) in 1 repositories wait for a decision'
@@ -2682,8 +2684,8 @@ Describe 'init' {
     }
 
     It 'sets up roots, accounts, target, machine and interval from the defaults and a few answers' {
-        # roots, WizX20 account, contoso account, target (created when saving), machine, interval (bad, good), schedule?, save?
-        Set-TestAnswer '' '' '' '' '' 'soon' '2h' '' ''
+        # roots, WizX20 account, contoso account, target (created when saving), machine, interval (bad, good), schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '' '' 'soon' '2h' '' '' ''
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $config = InModuleScope PSPhoenix { Read-PhxConfig }
@@ -2719,6 +2721,10 @@ Describe 'init' {
         $output | Should -Not -Match 'company storage'
         $output | Should -Match 'saved .*config.json'
         $output | Should -Match 'scheduled: every 2h'
+        # A first init turns the notices on with the background run.
+        $output | Should -Match '[\u2713+] a new window says when a backup keeps failing'
+        $output | Should -Match 'notices on: added to'
+        [IO.File]::ReadAllText((InModuleScope PSPhoenix { Get-PhxProfilePath })) | Should -Match '# >>> PSPhoenix notices >>>'
         $script:Registered | Should -HaveCount 1
         $script:Registered[0].Interval | Should -Be ([TimeSpan]::FromHours(2))
         $script:Prompts[-1] | Should -BeExactly "Save to $(InModuleScope PSPhoenix { Get-PhxConfigPath })? (Y/n)"
@@ -2729,10 +2735,10 @@ Describe 'init' {
     }
 
     It 'changes nothing when run again with Enter all the way' {
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $before = Read-TestConfig
-        # roots, two accounts, target (exists now), machine, interval, schedule?, save?
+        # roots, two accounts, target (exists now), machine, interval, schedule? (no task, so no: no notices question), save?
         Set-TestAnswer '' '' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match '\(3 repositories, current\)'
         $script:Answers.Count | Should -Be 0
@@ -2747,7 +2753,8 @@ Describe 'init' {
         @{ Question = 'machine'; At = 4 }
         @{ Question = 'interval'; At = 5 }
         @{ Question = 'schedule'; At = 6 }
-        @{ Question = 'save'; At = 7 }
+        @{ Question = 'notices'; At = 7 }
+        @{ Question = 'save'; At = 8 }
     ) {
         $answers = @(@('') * $At) + 'q'
         Set-TestAnswer @answers
@@ -2760,7 +2767,7 @@ Describe 'init' {
     }
 
     It 'leaves the last scan alone when stopped after scanning other roots' {
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $cachePath = InModuleScope PSPhoenix { Get-PhxRepoCachePath }
         $before = Get-Content -LiteralPath $cachePath -Raw
@@ -2771,14 +2778,14 @@ Describe 'init' {
     }
 
     It 'saves nothing when the last answer is no' {
-        Set-TestAnswer '' '' '' '' '' '' '' 'n'
+        Set-TestAnswer '' '' '' '' '' '' '' '' 'n'
         Get-PhxOutput { phx init } | Should -Match 'not confirmed - nothing saved'
         Test-Path -LiteralPath (InModuleScope PSPhoenix { Get-PhxConfigPath }) | Should -BeFalse
     }
 
     It 'asks again for roots it cannot use, and takes a typed path' {
         $nope = Join-Path $testHome 'nope'
-        Set-TestAnswer '7' $nope '1,1' $script:InitOther '' '' '' '' ''
+        Set-TestAnswer '7' $nope '1,1' $script:InitOther '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'there is no number 7 in the list'
         $output | Should -Match ([regex]::Escape("no such folder: $nope"))
@@ -2788,19 +2795,19 @@ Describe 'init' {
 
     It 'asks again for an account gh does not have, and stores its exact spelling' {
         # WizX20's owner first (two repositories): a login gh lacks, then Enter; contoso: typed in lower case.
-        Set-TestAnswer '1' 'nobody' '' 'wizx20' '' '' '' '' ''
+        Set-TestAnswer '1' 'nobody' '' 'wizx20' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'one of: work-login, WizX20'
         $script:Answers.Count | Should -Be 0
         (InModuleScope PSPhoenix { Read-PhxConfig }).accounts['github.com/contoso'] | Should -BeExactly 'WizX20'
     }
 
     It 'keeps an account that is set when gh is not logged in with it' {
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $before = Read-TestConfig
         # gh now knows only WizX20: contoso's work-login stays the default, and Enter keeps it.
         Mock Get-PhxGhAccount -ModuleName PSPhoenix { [pscustomobject]@{ Host = 'github.com'; Login = 'WizX20'; Active = $true } }
-        # roots, contoso account (asked: its account is not logged in), target, machine, interval, schedule?, save?
+        # roots, contoso account (asked: its account is not logged in), target, machine, interval, schedule? (no task: no notices question), save?
         Set-TestAnswer '' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'github.com/contoso uses work-login, but gh is not logged in as work-login'
         $script:Answers.Count | Should -Be 0
@@ -2809,14 +2816,14 @@ Describe 'init' {
 
     It 'skips the accounts when gh is not logged in' {
         Mock Get-PhxGhAccount -ModuleName PSPhoenix { }
-        Set-TestAnswer '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'gh is not logged in'
         (InModuleScope PSPhoenix { Read-PhxConfig }).accounts.Count | Should -Be 0
     }
 
     It 'asks again for a target number that is not in the list' {
-        # roots, two accounts, target (5, a number too big for an int, Enter), machine, interval, schedule?, save?
-        Set-TestAnswer '' '' '' '5' '99999999999' '' '' '' '' ''
+        # roots, two accounts, target (5, a number too big for an int, Enter), machine, interval, schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '5' '99999999999' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'there is no number 5 in the list'
         $output | Should -Match 'there is no number 99999999999 in the list'
@@ -2825,8 +2832,8 @@ Describe 'init' {
     }
 
     It 'takes an interval from 15m to 31d' {
-        # roots, two accounts, target, machine, interval (three refused), schedule?, save?
-        Set-TestAnswer '' '' '' '' '' '14m' '99999999999m' '32d' '31d' '' ''
+        # roots, two accounts, target, machine, interval (three refused), schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '' '' '14m' '99999999999m' '32d' '31d' '' '' ''
         $output = Get-PhxOutput { phx init }
         [regex]::Matches($output, 'from 15m to 31d').Count | Should -Be 3
         (InModuleScope PSPhoenix { Read-PhxConfig }).interval | Should -Be '31d'
@@ -2837,8 +2844,8 @@ Describe 'init' {
     }
 
     It 'asks again for a machine name that is no folder name, and stores the typed one' {
-        # roots, two accounts, target, machine (bad, good), interval, schedule?, save?
-        Set-TestAnswer '' '' '' '' 'my laptop' 'Laptop-2026' '' '' ''
+        # roots, two accounts, target, machine (bad, good), interval, schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '' 'my laptop' 'Laptop-2026' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'letters, digits, dot, dash and underscore, please'
         $script:Answers.Count | Should -Be 0
         (InModuleScope PSPhoenix { Read-PhxConfig }).machine.name | Should -Be 'Laptop-2026'
@@ -2848,8 +2855,8 @@ Describe 'init' {
         $other = Join-Path (Join-Path $script:InitOneDrive 'PSPhoenix') 'Box'
         New-Item -ItemType Directory -Force -Path $other | Out-Null
         Set-Content -LiteralPath (Join-Path $other 'notes.txt') -Value 'mine'
-        # roots, two accounts, target, machine (taken, then the suggested free one), interval, schedule?, save?
-        Set-TestAnswer '' '' '' '' 'Box' '' '' '' ''
+        # roots, two accounts, target, machine (taken, then the suggested free one), interval, schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'holds files but no phoenix.json'
         (InModuleScope PSPhoenix { Read-PhxConfig }).machine.name | Should -Be 'Box-2'
     }
@@ -2860,7 +2867,7 @@ Describe 'init' {
         New-Item -ItemType Directory -Force -Path $other | Out-Null
         Set-Content -LiteralPath (Join-Path $other 'phoenix.json') -Value '{ "format": 1, "machine": { "name": "Box", "id": "11111111-1111-1111-1111-111111111111" }, "updatedAt": "2026-10-01T08:00:00Z" }'
         # roots, two accounts, target, machine (taken, then the suggested free one), interval, save?
-        Set-TestAnswer '' '' '' '' 'Box' '' '' '' ''
+        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'Box holds the snapshot of another installation'
         $script:Answers.Count | Should -Be 0
@@ -2868,7 +2875,7 @@ Describe 'init' {
     }
 
     It 'leaves a matching task alone on Enter, and removes it on no' {
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $script:Registered | Should -HaveCount 1
         # The task is there now, as init registered it.
@@ -2879,8 +2886,8 @@ Describe 'init' {
         Mock Get-PhxScheduledTask -ModuleName PSPhoenix { $script:InitTask }
         $script:Unregistered = 0
         Mock Unregister-PhxScheduledTask -ModuleName PSPhoenix { $script:Unregistered++ }
-        # roots, two accounts, target, machine, interval, schedule? (default yes: it is on), save?
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        # roots, two accounts, target, machine, interval, schedule? (default yes: it is on), notices?, save?
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $script:Registered | Should -HaveCount 1
         Set-TestAnswer '' '' '' '' '' '' 'n' ''
@@ -2895,12 +2902,30 @@ Describe 'init' {
         $output | Should -Match 'schedule\s+off - phx schedule on later'
         $output | Should -Match 'next: nothing runs in the background - phx run backs up now'
         $script:Registered | Should -HaveCount 0
+        # No background run: no notices question, and the profile is left alone.
+        $script:Prompts -join "`n" | Should -Not -Match 'keeps failing'
+        $output | Should -Match 'notices\s+off - phx notices on later'
+        Test-Path -LiteralPath (InModuleScope PSPhoenix { Get-PhxProfilePath }) | Should -BeFalse
+    }
+
+    It 'takes notices away again on no' {
+        # roots, two accounts, target, machine, interval, schedule?, notices?, save?
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        phx init 6>$null
+        Mock Get-PhxScheduledTask -ModuleName PSPhoenix { [pscustomobject]@{ TaskName = 'Backup' } }
+        Mock Get-PhxScheduleProblem -ModuleName PSPhoenix { }
+        # Again: schedule? (on: Enter), notices? (on: no), save?
+        Set-TestAnswer '' '' '' '' '' '' '' 'n' ''
+        $output = Get-PhxOutput { phx init }
+        $script:Answers.Count | Should -Be 0
+        $output | Should -Match 'notices off: removed from'
+        [IO.File]::ReadAllText((InModuleScope PSPhoenix { Get-PhxProfilePath })) | Should -Not -Match 'PSPhoenix notices'
     }
 
     It 'takes a typed target folder, and says where company data belongs only for a personal cloud' {
         $usb = Join-Path $testHome 'USB'
         New-Item -ItemType Directory -Path $usb | Out-Null
-        Set-TestAnswer '' '' '' $usb '' '' '' ''
+        Set-TestAnswer '' '' '' $usb '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Not -Match 'company storage'
         (InModuleScope PSPhoenix { Read-PhxConfig }).target.path | Should -Be $usb
         # A personal OneDrive on a machine with OneDrive for Business: the note. Its suggestion is
@@ -2918,7 +2943,7 @@ Describe 'init' {
     It 'asks about a typed target only when the folder it is in is missing too' {
         # A new folder in an existing one: taken, created when saving.
         $fresh = Join-Path $testHome 'Fresh'
-        Set-TestAnswer '' '' '' $fresh '' '' '' ''
+        Set-TestAnswer '' '' '' $fresh '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match ([regex]::Escape($fresh) + ' \(new - created when saving\)')
         (InModuleScope PSPhoenix { Read-PhxConfig }).target.path | Should -Be $fresh
         # A likely typo: asked, no by default, then the suggestion.
@@ -2931,8 +2956,8 @@ Describe 'init' {
     }
 
     It 'explains a question on ?' {
-        # roots (? then Enter), two accounts, target, machine (? then Enter), interval, schedule?, save?
-        Set-TestAnswer '?' '' '' '' '' '?' '' '' '' ''
+        # roots (? then Enter), two accounts, target, machine (? then Enter), interval, schedule?, notices?, save?
+        Set-TestAnswer '?' '' '' '' '' '?' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $output | Should -Match 'searched 3 levels deep; phx roots add <path> -Depth <n>'
@@ -2941,7 +2966,7 @@ Describe 'init' {
 
     It 'says a folder whose .git git cannot read in one line' {
         New-Item -ItemType Directory -Path (Join-Path (Join-Path $script:InitWork 'Hollow') '.git') | Out-Null
-        Set-TestAnswer '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match ([regex]::Escape((Join-Path $script:InitWork 'Hollow')) + ' - \.git is not a valid repository, skipped')
         $output | Should -Not -Match 'fatal:'
@@ -3686,7 +3711,7 @@ Describe 'state and change detection' {
             $state.Succeeded('daily', $now.AddMinutes(-(24 * 60 - 4)), (New-PhxFileTracker))
             Test-PhxProviderDue -Provider $daily -State $state -Now $now | Should -BeTrue
             # A failure keeps the last successful run: the provider is due again at once.
-            $state.Failed('daily', 'boom')
+            $state.Failed('daily', 'boom', $now)
             Test-PhxProviderDue -Provider $daily -State $state -Now $now | Should -BeTrue
         }
     }
@@ -3900,6 +3925,103 @@ Describe 'schedule' {
     }
 }
 
+Describe 'notices' {
+    BeforeEach {
+        Use-TestHome | Out-Null
+        $script:ProfilePath = InModuleScope PSPhoenix { Get-PhxProfilePath }
+        $script:NoticePath = InModuleScope PSPhoenix { Get-PhxNoticePath }
+    }
+
+    It 'adds its block to the profile once, keeps the rest as it was, and takes only its block away' {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:ProfilePath) | Out-Null
+        $mine = "Set-Location ~`r`n# my prompt`r`nfunction prompt { 'PS> ' }`r`n"
+        [IO.File]::WriteAllText($script:ProfilePath, $mine)
+        Get-PhxOutput { phx notices } | Should -Match 'notices off - phx notices on'
+
+        Get-PhxOutput { phx notices on } | Should -Match 'notices on: .*added to'
+        $text = [IO.File]::ReadAllText($script:ProfilePath)
+        $text | Should -BeLike "$mine# >>> PSPhoenix notices >>>*"
+        $text | Should -Match "# <<< PSPhoenix notices <<<`r`n$"
+        $text | Should -Not -Match '(?<!\r)\n'
+        # The code of the block names notice.txt, and neither the module nor phx.
+        ($text -split '\r?\n' | Where-Object { $_ -and $_ -notmatch '^#' }) -join ' ' | Should -Not -Match 'Import-Module|PSPhoenix\.psd1|\bphx\b'
+        # Again: no second block.
+        phx notices on 6>$null
+        [IO.File]::ReadAllText($script:ProfilePath) | Should -BeExactly $text
+        Get-PhxOutput { phx notices } | Should -Match 'notices on - '
+
+        phx notices off 6>$null
+        [IO.File]::ReadAllText($script:ProfilePath) | Should -BeExactly $mine
+    }
+
+    It 'creates no profile to turn notices off, and refuses another value' {
+        phx notices off 6>$null
+        Test-Path -LiteralPath $script:ProfilePath | Should -BeFalse
+        phx notices maybe -ErrorAction SilentlyContinue -ErrorVariable failure 6>$null
+        $failure[0].Exception.Message | Should -Be "phx notices on|off - not 'maybe'"
+        # A profile that holds nothing but the block goes back to empty.
+        phx notices on 6>$null
+        phx notices off 6>$null
+        [IO.File]::ReadAllText($script:ProfilePath) | Should -BeExactly ''
+    }
+
+    It 'prints what notice.txt holds without its keys and removes it, without loading PSPhoenix' {
+        phx notices on 6>$null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $script:NoticePath) | Out-Null
+        [IO.File]::WriteAllText($script:NoticePath, "failed:claude`tphx: the backup of claude has failed since 4 Dec (2 runs in a row) - phx status`n")
+        # The profile in a runspace of its own, as a new window runs it.
+        $shell = [powershell]::Create()
+        try {
+            $null = $shell.AddScript([IO.File]::ReadAllText($script:ProfilePath)).AddScript('Get-Module PSPhoenix | ForEach-Object Name')
+            $loaded = $shell.Invoke()
+            $shown = @($shell.Streams.Information | ForEach-Object { "$($_.MessageData)" })
+        }
+        finally { $shell.Dispose() }
+        $shown | Should -Be @('phx: the backup of claude has failed since 4 Dec (2 runs in a row) - phx status')
+        $loaded | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $script:NoticePath | Should -BeFalse
+    }
+
+    It 'says the same failure again after a day at the soonest, and keeps one nobody saw yet' {
+        InModuleScope PSPhoenix {
+            $now = [datetime]::new(2026, 12, 4, 9, 0, 0, [DateTimeKind]::Utc)
+            $state = New-PhxState
+            $state.CountFailure('claude', 'denied', $now.AddHours(-6))
+            Update-PhxNoticeFile -State $state -Now $now
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            $state.CountFailure('claude', 'denied', $now)
+            Update-PhxNoticeFile -State $state -Now $now
+            [IO.File]::ReadAllText((Get-PhxNoticePath)) | Should -Be "failed:claude`tphx: the backup of claude has failed since 4 Dec (2 runs in a row) - phx status`n"
+            # Not seen yet: it stays, with the count brought up to date.
+            $state.CountFailure('claude', 'denied', $now.AddHours(6))
+            Update-PhxNoticeFile -State $state -Now $now.AddHours(6)
+            [IO.File]::ReadAllText((Get-PhxNoticePath)) | Should -Match '\(3 runs in a row\)'
+            # Seen (a new window, or phx status): not again within a day.
+            Clear-PhxNoticeFile
+            $state.CountFailure('claude', 'denied', $now.AddHours(12))
+            Update-PhxNoticeFile -State $state -Now $now.AddHours(12)
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            $state.CountFailure('claude', 'denied', $now.AddHours(24))
+            Update-PhxNoticeFile -State $state -Now $now.AddHours(24)
+            [IO.File]::ReadAllText((Get-PhxNoticePath)) | Should -Match '\(5 runs in a row\)'
+            $state.Notices['failed:claude'] | Should -Be $now.AddHours(24)
+            # Fixed: the notice goes, and so does its record - the next failure is said at once.
+            $state.ClearFailure('claude')
+            Update-PhxNoticeFile -State $state -Now $now.AddHours(30)
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            $state.Notices.Count | Should -Be 0
+        }
+    }
+
+    It 'names the year of a failure that began in another year' {
+        InModuleScope PSPhoenix {
+            $now = [datetime]::new(2027, 1, 3, 12, 0, 0, [DateTimeKind]::Utc)
+            Format-PhxNoticeDate -Utc ([datetime]::new(2026, 12, 20, 12, 0, 0, [DateTimeKind]::Utc)) -Now $now | Should -Be '20 Dec 2026'
+            Format-PhxNoticeDate -Utc ([datetime]::new(2027, 1, 2, 12, 0, 0, [DateTimeKind]::Utc)) -Now $now | Should -Be '2 Jan'
+        }
+    }
+}
+
 Describe 'run' {
     BeforeEach {
         $script:RunHome = Use-TestHome
@@ -4020,6 +4142,27 @@ Describe 'run' {
         @($state.lastRun.providers) | Should -Be @('alpha', 'slow')
         Get-Content -LiteralPath $state.lastRun.log -Raw | Should -Match '\[alpha\] alpha wrote its file'
         Get-PhxOutput { phx status } | Should -Match 'last run\s+just now - 2 provider\(s\), all fine'
+    }
+
+    It 'keeps a file written around the stager that the file system stamped at the start of the run' {
+        # The file system's clock is coarser than [DateTime]::UtcNow: a file written just after the
+        # run started can carry the time the run log got, or one before the run's start by UtcNow.
+        # It is this run's file all the same, not one left over from the last run.
+        InModuleScope PSPhoenix {
+            Register-PhxProvider @{ Name = 'coarse'; Description = 'stamped early'; Restore = {}; Status = {}
+                Backup = { param($Context)
+                    $file = Join-Path $Context.Staging 'coarse.txt'
+                    Set-Content -LiteralPath $file -Value 'mine'
+                    [IO.File]::SetLastWriteTimeUtc($file, $script:PhxRunWrittenFrom)
+                }
+            }
+        }
+        Invoke-TestRun -Provider coarse | Should -Match 'coarse: 1 written'
+        Get-Content -LiteralPath (Join-Path $script:RunSnapshot 'coarse/coarse.txt') | Should -Be 'mine'
+        # One the last run left, stamped before this run's log, is pruned as before.
+        InModuleScope PSPhoenix { $script:PhxProviders['coarse'].Backup = { } }
+        Invoke-TestRun -Provider coarse | Out-Null
+        Test-Path -LiteralPath (Join-Path $script:RunSnapshot 'coarse/coarse.txt') | Should -BeFalse
     }
 
     It 'writes nothing when nothing changed, and leaves out a provider that is not due' {
@@ -4148,6 +4291,51 @@ Describe 'run' {
         Get-Content -LiteralPath (Join-Path $script:RunSnapshot 'alpha/alpha.txt') | Should -Be 'alpha 2'
         (InModuleScope PSPhoenix { Read-PhxState }).providers['flaky'].lastResult | Should -Be 'failed: boom'
         Get-PhxOutput { phx status } | Should -Match 'last run\s+just now - failed: flaky'
+    }
+
+    It 'leaves a notice from the second failed run in a row on, which a success or phx status takes away' {
+        InModuleScope PSPhoenix {
+            Register-PhxProvider @{ Name = 'flaky'; Description = 'fails on demand'; Restore = {}; Status = {}
+                Backup = { param($Context) if ($script:BrokenFails) { throw 'boom' }; Set-Content -LiteralPath (Join-Path $Context.Staging 'flaky.txt') -Value 'good' }
+            }
+            $script:BrokenFails = $true
+        }
+        $notice = InModuleScope PSPhoenix { Get-PhxNoticePath }
+        Invoke-TestRun | Out-Null
+        # One failure can be a passing glitch: no notice yet.
+        Test-Path -LiteralPath $notice | Should -BeFalse
+        Invoke-TestRun | Out-Null
+        $line = Get-Content -LiteralPath $notice
+        $line | Should -Match '^failed:flaky\tphx: the backup of flaky has failed since \d{1,2} \w{3} \(2 runs in a row\) - phx status$'
+        $status = Get-PhxOutput { phx status }
+        $status | Should -Match 'failing\s+flaky - 2 runs in a row since \d{1,2} \w{3}: boom'
+        # phx status showed it: seen.
+        Test-Path -LiteralPath $notice | Should -BeFalse
+        # The third failure the same day says nothing new.
+        Invoke-TestRun | Out-Null
+        Test-Path -LiteralPath $notice | Should -BeFalse
+        (InModuleScope PSPhoenix { Read-PhxState }).Failing['flaky'].Runs | Should -Be 3
+        # It works again: no longer failing, and nothing left to say.
+        InModuleScope PSPhoenix { $script:BrokenFails = $false }
+        Invoke-TestRun | Out-Null
+        $state = InModuleScope PSPhoenix { Read-PhxState }
+        $state.Failing.Count | Should -Be 0
+        $state.Notices.Count | Should -Be 0
+        Get-PhxOutput { phx status } | Should -Not -Match '(?m)^\s+failing\s'
+    }
+
+    It 'counts a run that fails as a whole, and forgets it once a run goes through' {
+        $notice = InModuleScope PSPhoenix { Get-PhxNoticePath }
+        Mock Assert-PhxSnapshotWritable -ModuleName PSPhoenix { throw 'the target refused a write' }
+        Invoke-TestRun | Out-Null
+        Invoke-TestRun | Out-Null
+        Get-Content -LiteralPath $notice | Should -Match '^failed:run\tphx: the backup run has failed since .* \(2 runs in a row\)'
+        (InModuleScope PSPhoenix { Read-PhxState }).Failing['run'].Message | Should -Be 'the target refused a write'
+        Mock Assert-PhxSnapshotWritable -ModuleName PSPhoenix { $null }
+        Invoke-TestRun | Out-Null
+        $script:RunError | Should -BeNullOrEmpty
+        Test-Path -LiteralPath $notice | Should -BeFalse
+        (InModuleScope PSPhoenix { Read-PhxState }).Failing.Count | Should -Be 0
     }
 
     It 'leaves out a disabled provider, and refuses one it does not know' {
