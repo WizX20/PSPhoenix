@@ -144,6 +144,11 @@ function Invoke-PhxRun {
     $lock = Open-PhxRunLock
     $script:PhxRunVerbose = $config.logging.verbose -eq $true
     $script:PhxRunLog = New-PhxRunLog -KeepDays $(if ($script:PhxRunVerbose) { $config.logging.keepDays } else { 0 })
+    # What this run wrote is told from what an earlier one left by the file system's own clock - the
+    # time it gave the run log, created just now - and not by [DateTime]::UtcNow: it stamps files
+    # with a coarser clock (to about 16 ms on Windows), so a file written just after a start taken
+    # from UtcNow can carry an earlier time, and would be pruned as left over.
+    $script:PhxRunWrittenFrom = [IO.File]::GetLastWriteTimeUtc($script:PhxRunLog)
     $state = $null
     $runError = $null
     try {
@@ -186,7 +191,7 @@ function Invoke-PhxRun {
                 # Then the last secret check on what it staged, whichever way it got there.
                 Invoke-PhxLogged -Source $name -Action {
                     & $entry.Backup $context
-                    try { $context.Stager.Prune($started) | Out-Null }
+                    try { $context.Stager.Prune($script:PhxRunWrittenFrom) | Out-Null }
                     catch [System.Management.Automation.MethodInvocationException] { throw $_.Exception.InnerException }
                     Remove-PhxStagedSecret -Context $context
                 } | Out-Null
@@ -251,6 +256,7 @@ function Invoke-PhxRun {
             Save-PhxState $state
         }
         $script:PhxRunLog = $null
+        $script:PhxRunWrittenFrom = $null
         $script:PhxRunVerbose = $false
         $lock.Dispose()
     }
