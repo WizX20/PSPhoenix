@@ -58,7 +58,8 @@ phx help
 Scoop puts the module on your `PSModulePath`, so `phx` loads itself the first time you type it — in the session that installed it too. Tab completion of the sub-commands arrives with the module; to have it from the first keystroke of every session, add `Import-Module PSPhoenix` to your `$PROFILE`.
 
 ```powershell
-scoop update psphoenix          # a new version - releases come out weekly when something changed; 0.x: read the Changelog first
+phx update                      # is there a newer version? phx says, or runs, what updates this copy
+scoop update; scoop update psphoenix   # the same by hand - releases come out weekly when something changed; 0.x: read the Changelog first
 scoop uninstall psphoenix
 ```
 
@@ -93,6 +94,14 @@ The background run works unseen, so `phx notices on` (`phx init` asks) lets a ne
 
 To undo: `phx notices off` and `phx schedule off`, then remove the target folder, `%APPDATA%\PSPhoenix` (the config) and `%LOCALAPPDATA%\PSPhoenix` (the state).
 
+### Updates and privacy
+
+PSPhoenix goes online for one thing of its own: to see whether a newer release is out - and only when you say so.
+
+- `phx update` asks once, when you type it, and says what updates this copy - for a Scoop install it offers to run `scoop update; scoop update psphoenix` (the bucket first: right after a release Scoop still has the old manifest). It never replaces its own files: Scoop, the zip or your checkout does.
+- `phx update notify on` (`phx init` asks along with the background run) lets a run check once a day; when a newer release is out, `phx status` says so, and with `phx notices on` a new PowerShell window says it once a week. `phx update notify off` stops it; until you choose, nothing is checked.
+- The check is one request to `https://github.com/WizX20/PSPhoenix/releases/latest`: GitHub sees your IP address and `PSPhoenix/<version>` as the client, nothing else is sent - no machine name, no config, no repositories.
+
 ## Help: `phx help`
 
 ```text
@@ -114,9 +123,11 @@ USAGE:
   phx logs [<n>|errors]           the last runs; one run's log; what went wrong lately
   phx logs verbose on|off         the detail of every run in its log, kept 7 days
   phx notices on|off              a line in a new PowerShell window when a backup keeps failing
+  phx update                      check for a newer PSPhoenix, and say or run what updates it
+  phx update notify on|off        let a run check once a day, and a new window say so
   phx restore [-From <target>]    rebuild this machine from a snapshot                 (M6)
   phx providers                   what gets backed up on this platform
-  phx version                     module version
+  phx version                     the version, how it was installed, and whether it is the latest
   phx help | -h | --help          show this help
 
 NOTES:

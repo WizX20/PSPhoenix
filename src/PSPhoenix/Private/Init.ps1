@@ -368,6 +368,7 @@ function Invoke-PhxInit {
         # all the way changes nothing.
         $schedule = $false
         $registered = $null
+        $notify = $config.updates.notify
         $noticesWere = Test-PhxNoticesOn
         $notices = $noticesWere
         if ($canSchedule) {
@@ -386,6 +387,13 @@ function Invoke-PhxInit {
                     'they read a small file - they do not load PSPhoenix, and nothing goes online; phx notices off removes them'
                 )
                 Write-PhxInitDone $(if ($notices) { 'a new window says when a backup keeps failing' } else { 'no notices - phx status shows how the runs went, phx notices on turns them on' })
+                # Whether a run may ask GitHub for a newer PSPhoenix: the one thing phx does online
+                # unasked, so asked here, with what it sends. Yes unless the user said no before.
+                $notify = Read-PhxInitYesNo -Prompt '  And check once a day whether a newer PSPhoenix is out?' -Default ($config.updates.notify -ne $false) -Help @(
+                    "a run asks $script:PhxProjectUrl/releases/latest which release is the newest - GitHub sees your IP address, nothing else is sent"
+                    'phx never updates itself: phx update says, or runs, what does; phx update notify off stops the check'
+                )
+                Write-PhxInitDone $(if ($notify) { 'a run checks for a newer PSPhoenix once a day' } else { 'no update check - phx update checks when you ask' })
             }
         }
 
@@ -403,6 +411,7 @@ function Invoke-PhxInit {
         Write-Host "  interval  $interval"
         if ($canSchedule) { Write-Host "  schedule  $(if ($schedule) { 'on' } else { 'off - phx schedule on later' })" }
         if ($canSchedule) { Write-Host "  notices   $(if ($notices) { 'on' } else { 'off - phx notices on later' })" }
+        if ($canSchedule) { Write-Host "  updates   $(if ($notify) { 'checked once a day' } elseif ($notify -eq $false) { 'not checked - phx update notify on later' } else { 'not checked yet - phx update notify on later' })" }
         if (-not (Read-PhxInitYesNo -Prompt "Save to ${configPath}?")) { throw [OperationCanceledException]::new('not confirmed') }
     }
     catch [OperationCanceledException] {
@@ -416,6 +425,7 @@ function Invoke-PhxInit {
     $config.machine = $machine
     $config.secrets.recipient = $secret.Recipient
     $config.interval = $interval
+    if ($null -ne $notify) { $config.updates.notify = [bool]$notify }
     # The key's copy before the config: if the target cannot take it, nothing changed.
     if ($secret.Passphrase) { Save-PhxKeyCopy -Config $config -Identity $secret.Identity -Passphrase $secret.Passphrase }
     Save-PhxConfig $config

@@ -131,6 +131,8 @@ function Show-PhxStatus {
     $profilePath = Get-PhxProfilePath
     if (Test-PhxNoticesOn) { & $line 'notices' "on - a new PowerShell window says when a backup keeps failing ($profilePath)" }
     else { & $line 'notices' 'off - phx notices on: a new PowerShell window says when a backup keeps failing' }
+    # What it knows of a newer PSPhoenix - it does not ask GitHub itself.
+    & $line 'update' (Get-PhxUpdateLine -Config $config -State $state) -Warn:([bool](Get-PhxNewerRelease -State $state))
     # Everything a notice would say is on this screen: it counts as seen.
     Clear-PhxNoticeFile
     # Secrets: encrypted to the age key in the config. Without one, a file with a secret is held

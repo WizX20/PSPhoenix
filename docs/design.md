@@ -535,7 +535,8 @@ One target can hold several machines side by side; restore picks one.
   mtime and SHA-256 - kept only when the provider's run succeeded, so a run that failed half-way
   cannot make a change look handled; per published snapshot file the SHA-256 it was published with,
   and into which snapshot folder; per repository a hash of its refs; what is failing and when each
-  notice was last written (see [Notices](#notices)).
+  notice was last written (see [Notices](#notices)); when the latest release was last asked for,
+  and which it was (see [Updates](#updates)).
 - A run compares size and mtime first, hashes only on a difference, copies only on a changed hash.
   A file touched but not changed is hashed once and does not count as changed.
 - **The staging folder stays between runs.** Each provider's stager records, per staged file, its
@@ -617,13 +618,16 @@ phx logs [<n>|errors]             the last runs, one run's log, recent warnings 
 phx logs verbose on|off           the detail of every run in its log (see Logging)
 phx notices on|off                a line in a new PowerShell window when a backup keeps failing
                                   (see Notices)
+phx update                        check for a newer release now; say, or run, what updates this
+                                  copy (see Updates)
+phx update notify on|off          let a run check once a day, and a notice say so
 phx scan                          re-discover repositories under the roots
 phx roots add|rm|list             manage roots; add takes -Depth <n> (1-10, default 3); roots
                                   may not overlap - discovery would see repositories twice
 phx schedule on|off|status        manage the scheduled task; -Every 30m|1h|1d sets the interval
 phx restore                       rebuild this machine from a snapshot (see below)
 phx providers                     the providers registered for this platform
-phx version                       module version
+phx version                       the version, how it was installed, what is known of updates
 phx help                          usage
 ```
 
@@ -663,7 +667,9 @@ numbers, a label or a path.
 8. **Schedule** (Windows): whether to run in the background - hidden, at below-normal priority, 5
    minutes after logon and on the interval; `phx schedule off` stops it. With the background run on,
    it also asks whether a new PowerShell window should say when a backup keeps failing (`phx
-   notices`, see [Notices](#notices)) - on for a first init, else what is so now.
+   notices`, see [Notices](#notices)) - on for a first init, else what is so now - and whether a
+   run may check once a day for a newer release (`phx update notify`, see [Updates](#updates)) -
+   yes unless the user said no before.
 
 Once saved, it shows how many gitignored files wait for a decision and offers the review (`phx
 review`), which saves each answer itself - `q` there leaves the saved set-up as it is - and ends
@@ -717,6 +723,32 @@ seems well. So every run leaves what needs attention where people look - a new P
 - `phx status` shows what is failing (`failing  claude - 14 runs in a row since 4 Dec: <why>`) and
   whether notices are on, and removes `notice.txt`: what it said is on screen. It does not write
   the state - a run may be saving it.
+
+### Updates
+
+PSPhoenix runs in the background and is rarely typed, so a newer release would go unseen. It
+says so - but goes online for it only when the user said so, and never replaces its own files.
+
+- **The check:** one `HEAD` request to `github.com/WizX20/PSPhoenix/releases/latest`, which
+  redirects to `.../releases/tag/v<version>`: no API, so no rate limit or token; a timeout of a few
+  seconds; offline, blocked or no release yet is no answer and no error. GitHub sees the IP address
+  and `PSPhoenix/<version>` as the user agent - nothing else is sent.
+- **When:** `phx update` asks when typed. With `phx update notify on` (config `updates.notify`;
+  `phx init` asks with the background run) a run asks too, at most once a day - an interactive
+  command never does. Until the user chooses (`notify` not set) and with `off`, nothing goes
+  online unasked. The state keeps when it last asked and the answer.
+- **Said by:** `phx status` and `phx version` (`update  PSPhoenix 0.5.0 is out (you have 0.4.0) -
+  phx update`), and with `notify` on a notice (see [Notices](#notices)) - once a week at the
+  soonest: `phx: PSPhoenix 0.5.0 is out (you have 0.4.0) - scoop update; scoop update psphoenix`.
+  Once this copy is the latest, it goes.
+- **`phx update`** tells how this copy got here from its module folder: Scoop (`apps\psphoenix`,
+  or the modules junction to it; global under `SCOOP_GLOBAL`), a checkout (`src\PSPhoenix` of a
+  git clone) or anything else (the zip). For a Scoop install it offers to run `scoop update; scoop
+  update psphoenix` - the bucket first: right after a release Scoop still has the old manifest -
+  in a child process (Scoop's uninstall step would otherwise unload the module calling it), then
+  reads what is installed now; a global install, a checkout or a zip gets what to do. The window
+  it runs in keeps the old version (#98); the background run and new windows have the new one.
+
 ### Logging
 
 A line in a run's log is `<UTC time> [<source>] <text>`: the source is `run`, `scan` or a provider.

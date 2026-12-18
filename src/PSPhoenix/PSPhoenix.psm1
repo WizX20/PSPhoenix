@@ -47,7 +47,7 @@ foreach ($folder in 'Private', 'Providers') {
 $script:PhxPlanned = [ordered]@{
     restore  = 'M6'
 }
-$script:PhxCommands = @($script:PhxPlanned.Keys) + @('init', 'status', 'run', 'review', 'schedule', 'logs', 'notices', 'roots', 'scan', 'providers', 'version', 'help')
+$script:PhxCommands = @($script:PhxPlanned.Keys) + @('init', 'status', 'run', 'review', 'schedule', 'logs', 'notices', 'update', 'roots', 'scan', 'providers', 'version', 'help')
 
 function Get-PhxVersion { (Get-Module PSPhoenix).Version }
 
@@ -71,9 +71,11 @@ USAGE:
   phx logs [<n>|errors]           the last runs; one run's log; what went wrong lately
   phx logs verbose on|off         the detail of every run in its log, kept 7 days
   phx notices on|off              a line in a new PowerShell window when a backup keeps failing
+  phx update                      check for a newer PSPhoenix, and say or run what updates it
+  phx update notify on|off        let a run check once a day, and a new window say so
   phx restore [-From <target>]    rebuild this machine from a snapshot                 (M6)
   phx providers                   what gets backed up on this platform
-  phx version                     module version
+  phx version                     the version, how it was installed, and whether it is the latest
   phx help | -h | --help          show this help
 
 NOTES:
@@ -142,8 +144,9 @@ function phx {
             'schedule' { Invoke-PhxScheduleCommand -Action $Arg -Every $Every }
             'logs' { Invoke-PhxLogsCommand -Action $Arg -Value $Arg2 }
             'notices' { Invoke-PhxNotices -Value $Arg }
+            'update' { Invoke-PhxUpdateCommand -Action $Arg -Value $Arg2 }
             'providers' { Show-PhxProviders }
-            'version' { Write-Host "PSPhoenix $(Get-PhxVersion)" }
+            'version' { Show-PhxVersion }
         }
     }
     catch {

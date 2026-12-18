@@ -71,6 +71,12 @@ BeforeAll {
     Mock Unregister-PhxScheduledTask -ModuleName PSPhoenix { $script:SchedulerLeaks.Add('unregister'); throw 'a test reached the Task Scheduler' }
     # Nor the real PowerShell profile: phx notices and phx init write one in the test home instead.
     Mock Get-PhxProfilePath -ModuleName PSPhoenix { Join-Path $env:APPDATA 'PowerShell/profile.ps1' }
+    # Nor GitHub: the update check is the one way PSPhoenix goes online. A test that reaches it
+    # without asking for it found a check that runs unasked - the leak fails it.
+    $script:OnlineLeaks = [Collections.Generic.List[string]]::new()
+    Mock Get-PhxLatestRelease -ModuleName PSPhoenix { $script:OnlineLeaks.Add('releases/latest'); throw 'a test went online - mock Get-PhxLatestRelease' }
+    # Nor Scoop: phx update runs it in a child process.
+    Mock Invoke-PhxScoopUpdate -ModuleName PSPhoenix { throw 'a test reached Scoop - mock Invoke-PhxScoopUpdate' }
     # Nor the console's keys: a choice list asks for typed answers, which the tests script through
     # Read-PhxAnswer. A test of the arrow keys turns it on and scripts Read-PhxKey.
     Mock Test-PhxChoiceConsole -ModuleName PSPhoenix { $false }
@@ -382,7 +388,7 @@ Describe 'config' {
         $config.interval | Should -Be '1h'
         $config.providers.winget.enabled | Should -BeFalse
         # The defaults' spelling and order survive: a save writes 'version', never 'Version'.
-        @($config.Keys) | Should -Be @('version', 'roots', 'target', 'machine', 'interval', 'providers', 'accounts', 'secrets', 'files', 'logging')
+        @($config.Keys) | Should -Be @('version', 'roots', 'target', 'machine', 'interval', 'providers', 'accounts', 'secrets', 'files', 'logging', 'updates')
     }
 
     It 'refuses a config whose <Case>' -ForEach @(
@@ -2675,8 +2681,8 @@ Describe 'init' {
         $personal = Join-Path $script:InitWork 'Personal'
         Set-Content -LiteralPath (Join-Path $personal '.gitignore') -Value 'local.env'
         Set-Content -LiteralPath (Join-Path $personal 'local.env') -Value 'A=1'
-        # roots, two accounts, target, machine, interval, schedule?, notices?, save?, review now?, include it
-        Set-TestAnswer '' '' '' '' '' '1h' '' '' '' 'y' 'i 1'
+        # roots, two accounts, target, machine, interval, schedule?, notices?, updates?, save?, review now?, include it
+        Set-TestAnswer '' '' '' '' '' '1h' '' '' '' '' 'y' 'i 1'
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $output | Should -Match '(?s)saved .*1 gitignored file\(s\) in 1 repositories wait for a decision'
@@ -2684,8 +2690,8 @@ Describe 'init' {
     }
 
     It 'sets up roots, accounts, target, machine and interval from the defaults and a few answers' {
-        # roots, WizX20 account, contoso account, target (created when saving), machine, interval (bad, good), schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '' '' 'soon' '2h' '' '' ''
+        # roots, WizX20 account, contoso account, target (created when saving), machine, interval (bad, good), schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' '' 'soon' '2h' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $config = InModuleScope PSPhoenix { Read-PhxConfig }
@@ -2735,7 +2741,7 @@ Describe 'init' {
     }
 
     It 'changes nothing when run again with Enter all the way' {
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $before = Read-TestConfig
         # roots, two accounts, target (exists now), machine, interval, schedule? (no task, so no: no notices question), save?
@@ -2754,7 +2760,8 @@ Describe 'init' {
         @{ Question = 'interval'; At = 5 }
         @{ Question = 'schedule'; At = 6 }
         @{ Question = 'notices'; At = 7 }
-        @{ Question = 'save'; At = 8 }
+        @{ Question = 'updates'; At = 8 }
+        @{ Question = 'save'; At = 9 }
     ) {
         $answers = @(@('') * $At) + 'q'
         Set-TestAnswer @answers
@@ -2767,7 +2774,7 @@ Describe 'init' {
     }
 
     It 'leaves the last scan alone when stopped after scanning other roots' {
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $cachePath = InModuleScope PSPhoenix { Get-PhxRepoCachePath }
         $before = Get-Content -LiteralPath $cachePath -Raw
@@ -2778,14 +2785,14 @@ Describe 'init' {
     }
 
     It 'saves nothing when the last answer is no' {
-        Set-TestAnswer '' '' '' '' '' '' '' '' 'n'
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' 'n'
         Get-PhxOutput { phx init } | Should -Match 'not confirmed - nothing saved'
         Test-Path -LiteralPath (InModuleScope PSPhoenix { Get-PhxConfigPath }) | Should -BeFalse
     }
 
     It 'asks again for roots it cannot use, and takes a typed path' {
         $nope = Join-Path $testHome 'nope'
-        Set-TestAnswer '7' $nope '1,1' $script:InitOther '' '' '' '' '' ''
+        Set-TestAnswer '7' $nope '1,1' $script:InitOther '' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'there is no number 7 in the list'
         $output | Should -Match ([regex]::Escape("no such folder: $nope"))
@@ -2795,14 +2802,14 @@ Describe 'init' {
 
     It 'asks again for an account gh does not have, and stores its exact spelling' {
         # WizX20's owner first (two repositories): a login gh lacks, then Enter; contoso: typed in lower case.
-        Set-TestAnswer '1' 'nobody' '' 'wizx20' '' '' '' '' '' ''
+        Set-TestAnswer '1' 'nobody' '' 'wizx20' '' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'one of: work-login, WizX20'
         $script:Answers.Count | Should -Be 0
         (InModuleScope PSPhoenix { Read-PhxConfig }).accounts['github.com/contoso'] | Should -BeExactly 'WizX20'
     }
 
     It 'keeps an account that is set when gh is not logged in with it' {
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $before = Read-TestConfig
         # gh now knows only WizX20: contoso's work-login stays the default, and Enter keeps it.
@@ -2816,14 +2823,14 @@ Describe 'init' {
 
     It 'skips the accounts when gh is not logged in' {
         Mock Get-PhxGhAccount -ModuleName PSPhoenix { }
-        Set-TestAnswer '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'gh is not logged in'
         (InModuleScope PSPhoenix { Read-PhxConfig }).accounts.Count | Should -Be 0
     }
 
     It 'asks again for a target number that is not in the list' {
-        # roots, two accounts, target (5, a number too big for an int, Enter), machine, interval, schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '5' '99999999999' '' '' '' '' '' ''
+        # roots, two accounts, target (5, a number too big for an int, Enter), machine, interval, schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '5' '99999999999' '' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'there is no number 5 in the list'
         $output | Should -Match 'there is no number 99999999999 in the list'
@@ -2832,8 +2839,8 @@ Describe 'init' {
     }
 
     It 'takes an interval from 15m to 31d' {
-        # roots, two accounts, target, machine, interval (three refused), schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '' '' '14m' '99999999999m' '32d' '31d' '' '' ''
+        # roots, two accounts, target, machine, interval (three refused), schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' '' '14m' '99999999999m' '32d' '31d' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         [regex]::Matches($output, 'from 15m to 31d').Count | Should -Be 3
         (InModuleScope PSPhoenix { Read-PhxConfig }).interval | Should -Be '31d'
@@ -2844,8 +2851,8 @@ Describe 'init' {
     }
 
     It 'asks again for a machine name that is no folder name, and stores the typed one' {
-        # roots, two accounts, target, machine (bad, good), interval, schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '' 'my laptop' 'Laptop-2026' '' '' '' ''
+        # roots, two accounts, target, machine (bad, good), interval, schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' 'my laptop' 'Laptop-2026' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'letters, digits, dot, dash and underscore, please'
         $script:Answers.Count | Should -Be 0
         (InModuleScope PSPhoenix { Read-PhxConfig }).machine.name | Should -Be 'Laptop-2026'
@@ -2855,8 +2862,8 @@ Describe 'init' {
         $other = Join-Path (Join-Path $script:InitOneDrive 'PSPhoenix') 'Box'
         New-Item -ItemType Directory -Force -Path $other | Out-Null
         Set-Content -LiteralPath (Join-Path $other 'notes.txt') -Value 'mine'
-        # roots, two accounts, target, machine (taken, then the suggested free one), interval, schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' ''
+        # roots, two accounts, target, machine (taken, then the suggested free one), interval, schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match 'holds files but no phoenix.json'
         (InModuleScope PSPhoenix { Read-PhxConfig }).machine.name | Should -Be 'Box-2'
     }
@@ -2867,7 +2874,7 @@ Describe 'init' {
         New-Item -ItemType Directory -Force -Path $other | Out-Null
         Set-Content -LiteralPath (Join-Path $other 'phoenix.json') -Value '{ "format": 1, "machine": { "name": "Box", "id": "11111111-1111-1111-1111-111111111111" }, "updatedAt": "2026-10-01T08:00:00Z" }'
         # roots, two accounts, target, machine (taken, then the suggested free one), interval, save?
-        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' 'Box' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match 'Box holds the snapshot of another installation'
         $script:Answers.Count | Should -Be 0
@@ -2875,7 +2882,7 @@ Describe 'init' {
     }
 
     It 'leaves a matching task alone on Enter, and removes it on no' {
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $script:Registered | Should -HaveCount 1
         # The task is there now, as init registered it.
@@ -2886,8 +2893,8 @@ Describe 'init' {
         Mock Get-PhxScheduledTask -ModuleName PSPhoenix { $script:InitTask }
         $script:Unregistered = 0
         Mock Unregister-PhxScheduledTask -ModuleName PSPhoenix { $script:Unregistered++ }
-        # roots, two accounts, target, machine, interval, schedule? (default yes: it is on), notices?, save?
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        # roots, two accounts, target, machine, interval, schedule? (default yes: it is on), notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         $script:Registered | Should -HaveCount 1
         Set-TestAnswer '' '' '' '' '' '' 'n' ''
@@ -2909,13 +2916,13 @@ Describe 'init' {
     }
 
     It 'takes notices away again on no' {
-        # roots, two accounts, target, machine, interval, schedule?, notices?, save?
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        # roots, two accounts, target, machine, interval, schedule?, notices?, updates?, save?
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         phx init 6>$null
         Mock Get-PhxScheduledTask -ModuleName PSPhoenix { [pscustomobject]@{ TaskName = 'Backup' } }
         Mock Get-PhxScheduleProblem -ModuleName PSPhoenix { }
-        # Again: schedule? (on: Enter), notices? (on: no), save?
-        Set-TestAnswer '' '' '' '' '' '' '' 'n' ''
+        # Again: schedule? (on: Enter), notices? (on: no), updates?, save?
+        Set-TestAnswer '' '' '' '' '' '' '' 'n' '' ''
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $output | Should -Match 'notices off: removed from'
@@ -2925,7 +2932,7 @@ Describe 'init' {
     It 'takes a typed target folder, and says where company data belongs only for a personal cloud' {
         $usb = Join-Path $testHome 'USB'
         New-Item -ItemType Directory -Path $usb | Out-Null
-        Set-TestAnswer '' '' '' $usb '' '' '' '' ''
+        Set-TestAnswer '' '' '' $usb '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Not -Match 'company storage'
         (InModuleScope PSPhoenix { Read-PhxConfig }).target.path | Should -Be $usb
         # A personal OneDrive on a machine with OneDrive for Business: the note. Its suggestion is
@@ -2943,7 +2950,7 @@ Describe 'init' {
     It 'asks about a typed target only when the folder it is in is missing too' {
         # A new folder in an existing one: taken, created when saving.
         $fresh = Join-Path $testHome 'Fresh'
-        Set-TestAnswer '' '' '' $fresh '' '' '' '' ''
+        Set-TestAnswer '' '' '' $fresh '' '' '' '' '' ''
         Get-PhxOutput { phx init } | Should -Match ([regex]::Escape($fresh) + ' \(new - created when saving\)')
         (InModuleScope PSPhoenix { Read-PhxConfig }).target.path | Should -Be $fresh
         # A likely typo: asked, no by default, then the suggestion.
@@ -2956,8 +2963,8 @@ Describe 'init' {
     }
 
     It 'explains a question on ?' {
-        # roots (? then Enter), two accounts, target, machine (? then Enter), interval, schedule?, notices?, save?
-        Set-TestAnswer '?' '' '' '' '' '?' '' '' '' '' ''
+        # roots (? then Enter), two accounts, target, machine (? then Enter), interval, schedule?, notices?, updates?, save?
+        Set-TestAnswer '?' '' '' '' '' '?' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $script:Answers.Count | Should -Be 0
         $output | Should -Match 'searched 3 levels deep; phx roots add <path> -Depth <n>'
@@ -2966,7 +2973,7 @@ Describe 'init' {
 
     It 'says a folder whose .git git cannot read in one line' {
         New-Item -ItemType Directory -Path (Join-Path (Join-Path $script:InitWork 'Hollow') '.git') | Out-Null
-        Set-TestAnswer '' '' '' '' '' '' '' '' ''
+        Set-TestAnswer '' '' '' '' '' '' '' '' '' ''
         $output = Get-PhxOutput { phx init }
         $output | Should -Match ([regex]::Escape((Join-Path $script:InitWork 'Hollow')) + ' - \.git is not a valid repository, skipped')
         $output | Should -Not -Match 'fatal:'
@@ -4022,6 +4029,176 @@ Describe 'notices' {
     }
 }
 
+Describe 'updates' {
+    BeforeEach {
+        $script:UpdateHome = Use-TestHome
+        InModuleScope PSPhoenix { Save-PhxConfig (Read-PhxConfig) }
+        $script:Newer = InModuleScope PSPhoenix { $v = Get-PhxVersion; [version]::new($v.Major, $v.Minor, $v.Build + 1).ToString() }
+    }
+
+    It 'reads the version from where releases/latest leads, and nothing from anywhere else' {
+        InModuleScope PSPhoenix {
+            ConvertFrom-PhxReleaseUrl 'https://github.com/WizX20/PSPhoenix/releases/tag/v0.4.1' | Should -Be ([version]'0.4.1')
+            ConvertFrom-PhxReleaseUrl 'https://github.com/WizX20/PSPhoenix/releases/tag/1.2.3' | Should -Be ([version]'1.2.3')
+            ConvertFrom-PhxReleaseUrl 'https://github.com/WizX20/PSPhoenix/releases' | Should -BeNullOrEmpty
+            ConvertFrom-PhxReleaseUrl 'https://github.com/WizX20/PSPhoenix/releases/tag/nightly' | Should -BeNullOrEmpty
+            ConvertFrom-PhxReleaseUrl '' | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'checks only once the user said so, and then once a day at the soonest' {
+        InModuleScope PSPhoenix {
+            $now = [datetime]::new(2026, 12, 4, 9, 0, 0, [DateTimeKind]::Utc)
+            $config = Read-PhxConfig
+            $state = New-PhxState
+            $config.updates.notify | Should -BeNullOrEmpty
+            Test-PhxUpdateCheckDue -Config $config -State $state -Now $now | Should -BeFalse
+            $config.updates.notify = $false
+            Test-PhxUpdateCheckDue -Config $config -State $state -Now $now | Should -BeFalse
+            $config.updates.notify = $true
+            Test-PhxUpdateCheckDue -Config $config -State $state -Now $now | Should -BeTrue
+            $state.UpdateCheckedAt = $now
+            Test-PhxUpdateCheckDue -Config $config -State $state -Now $now.AddHours(23) | Should -BeFalse
+            Test-PhxUpdateCheckDue -Config $config -State $state -Now $now.AddHours(24) | Should -BeTrue
+        }
+    }
+
+    It 'says a newer release in a new window once a week, and only with update notify on' {
+        InModuleScope PSPhoenix -Parameters @{ Newer = $script:Newer } {
+            param($Newer)
+            $now = [datetime]::new(2026, 12, 4, 9, 0, 0, [DateTimeKind]::Utc)
+            $state = New-PhxState
+            $state.LatestRelease = $Newer
+            Update-PhxNoticeFile -State $state -Now $now
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            Update-PhxNoticeFile -State $state -Now $now -Updates
+            [IO.File]::ReadAllText((Get-PhxNoticePath)) | Should -BeLike "update:$Newer`tphx: PSPhoenix $Newer is out (you have $(Get-PhxVersion)) - *"
+            # Seen: not again within the week.
+            Clear-PhxNoticeFile
+            Update-PhxNoticeFile -State $state -Now $now.AddDays(6) -Updates
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            Update-PhxNoticeFile -State $state -Now $now.AddDays(7) -Updates
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeTrue
+            # Updated (or the latest is this one): gone.
+            $state.LatestRelease = (Get-PhxVersion).ToString()
+            Update-PhxNoticeFile -State $state -Now $now.AddDays(8) -Updates
+            Test-Path -LiteralPath (Get-PhxNoticePath) | Should -BeFalse
+            $state.Notices.Count | Should -Be 0
+        }
+    }
+
+    It 'turns the daily check on and off, says which, and refuses anything else' {
+        Get-PhxOutput { phx update notify } | Should -Match 'update notify not set - nothing goes online'
+        Get-PhxOutput { phx update notify on } | Should -Match 'update notify on: a run asks GitHub'
+        (InModuleScope PSPhoenix { Read-PhxConfig }).updates.notify | Should -BeTrue
+        Get-PhxOutput { phx update notify } | Should -Match 'update notify on - '
+        Get-PhxOutput { phx update notify off } | Should -Match 'update notify off: nothing goes online'
+        (InModuleScope PSPhoenix { Read-PhxConfig }).updates.notify | Should -BeFalse
+        phx update notify maybe -ErrorAction SilentlyContinue -ErrorVariable failure 6>$null
+        $failure[0].Exception.Message | Should -Be "phx update notify on|off - not 'maybe'"
+        phx update now -ErrorAction SilentlyContinue -ErrorVariable failure 6>$null
+        $failure[0].Exception.Message | Should -Be "phx update [notify on|off] - not 'now'"
+        # A config with anything else in it is refused when read.
+        $path = InModuleScope PSPhoenix { Get-PhxConfigPath }
+        (Get-Content -LiteralPath $path -Raw) -replace '"notify": false', '"notify": "yes"' | Set-Content -LiteralPath $path
+        { InModuleScope PSPhoenix { Read-PhxConfig } } | Should -Throw '*updates.notify must be true or false*'
+    }
+
+    It 'says when this is the latest release, or GitHub did not answer, and keeps what it learnt' {
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { Get-Module PSPhoenix | ForEach-Object Version }
+        Get-PhxOutput { phx update } | Should -Match 'PSPhoenix [\d.]+ is the latest release'
+        (InModuleScope PSPhoenix { Read-PhxState }).UpdateCheckedAt | Should -Not -BeNullOrEmpty
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { [version]'0.0.1' }
+        Get-PhxOutput { phx update } | Should -Match 'PSPhoenix [\d.]+ is newer than the latest release \(0\.0\.1\)'
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { }
+        Get-PhxOutput { phx update } | Should -Match 'could not reach GitHub'
+    }
+
+    It 'says what updates a <Method> copy' -ForEach @(
+        @{ Method = 'checkout'; How = @{ Method = 'checkout'; Path = 'C:\src\PSPhoenix\src\PSPhoenix'; Clone = 'C:\src\PSPhoenix'; Global = $false }; Says = "git -C 'C:\\src\\PSPhoenix' pull, then task build" }
+        @{ Method = 'zip'; How = @{ Method = 'zip'; Path = 'C:\Modules\PSPhoenix'; Clone = $null; Global = $false }; Says = 'download PSPhoenix-[\d.]+\.zip' }
+        @{ Method = 'global Scoop'; How = @{ Method = 'scoop'; Path = 'C:\ProgramData\scoop\apps\psphoenix\current'; Clone = $null; Global = $true }; Says = 'global Scoop install - from an elevated shell|update it from a Windows shell' }
+    ) {
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { [version]'99.0.0' }
+        $script:How = [pscustomobject]$How
+        Mock Get-PhxInstallMethod -ModuleName PSPhoenix { $script:How }
+        $output = Get-PhxOutput { phx update }
+        $output | Should -Match 'PSPhoenix 99\.0\.0 is out \(you have [\d.]+\)'
+        $output | Should -Match $Says
+        Should -Invoke Invoke-PhxScoopUpdate -ModuleName PSPhoenix -Times 0 -Exactly
+    }
+
+    It 'runs Scoop for a Scoop copy when told yes, and says what is installed now' -Skip:(-not $IsWindows) {
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { [version]'99.0.0' }
+        Mock Get-PhxInstallMethod -ModuleName PSPhoenix { [pscustomobject]@{ Method = 'scoop'; Path = 'C:\scoop\apps\psphoenix\current'; Clone = $null; Global = $false } }
+        Mock Read-PhxAnswer -ModuleName PSPhoenix { 'n' }
+        Get-PhxOutput { phx update } | Should -Match 'later: scoop update; scoop update psphoenix'
+        Should -Invoke Invoke-PhxScoopUpdate -ModuleName PSPhoenix -Times 0 -Exactly
+
+        Mock Read-PhxAnswer -ModuleName PSPhoenix { 'y' }
+        Mock Invoke-PhxScoopUpdate -ModuleName PSPhoenix { 0 }
+        Mock Get-PhxScoopInstalledVersion -ModuleName PSPhoenix { [version]'99.0.0' }
+        Get-PhxOutput { phx update } | Should -Match 'updated to 99\.0\.0 - .*this window keeps'
+        Should -Invoke Invoke-PhxScoopUpdate -ModuleName PSPhoenix -Times 1 -Exactly
+        # Scoop had nothing newer yet: said, not taken for an update.
+        Mock Get-PhxScoopInstalledVersion -ModuleName PSPhoenix { Get-Module PSPhoenix | ForEach-Object Version }
+        Get-PhxOutput { phx update } | Should -Match 'Scoop still has [\d.]+ installed, not 99\.0\.0'
+    }
+
+    It 'tells a Scoop install, a global one, a checkout and a zip apart' {
+        $drive = $script:UpdateHome
+        $saved = $env:SCOOP_GLOBAL
+        try {
+            $env:SCOOP_GLOBAL = Join-Path $drive 'GlobalScoop'
+            $user = Join-Path $drive 'scoop/apps/psphoenix/0.4.0'
+            $global = Join-Path $env:SCOOP_GLOBAL 'apps/psphoenix/current'
+            $clone = Join-Path $drive 'Clone'
+            New-Item -ItemType Directory -Force -Path (Join-Path $clone '.git'), (Join-Path $clone 'src/PSPhoenix'), $user | Out-Null
+            $zip = Join-Path $drive 'Modules/PSPhoenix'
+            # Scoop's modules folder holds a junction to the app (a symbolic link elsewhere).
+            $modules = Join-Path $drive 'scoop/modules'
+            New-Item -ItemType Directory -Force -Path $modules | Out-Null
+            $link = Join-Path $modules 'PSPhoenix'
+            New-Item -ItemType $(if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }) -Path $link -Target $user | Out-Null
+            InModuleScope PSPhoenix -Parameters @{ User = $user; Global = $global; Clone = $clone; Zip = $zip; Link = $link } {
+                param($User, $Global, $Clone, $Zip, $Link)
+                $how = Get-PhxInstallMethod -Root $User
+                $how.Method | Should -Be 'scoop'
+                $how.Global | Should -BeFalse
+                Get-PhxUpdateCommand $how | Should -Be 'scoop update; scoop update psphoenix'
+                (Get-PhxInstallMethod -Root $Link).Method | Should -Be 'scoop'
+                $how = Get-PhxInstallMethod -Root $Global
+                $how.Global | Should -BeTrue
+                Get-PhxUpdateCommand $how | Should -BeLike '* --global (as administrator)'
+                $how = Get-PhxInstallMethod -Root (Join-Path $Clone 'src/PSPhoenix')
+                $how.Method | Should -Be 'checkout'
+                $how.Clone | Should -Be $Clone
+                Get-PhxUpdateCommand $how | Should -Be "git -C '$Clone' pull"
+                (Get-PhxInstallMethod -Root $Zip).Method | Should -Be 'zip'
+            }
+        }
+        finally { $env:SCOOP_GLOBAL = $saved }
+    }
+
+    It 'says the version, how it was installed and what it knows of updates' {
+        $output = Get-PhxOutput { phx version }
+        $output | Should -Match '^PSPhoenix [\d.]+'
+        $output | Should -Match 'installed\s+(checkout|zip|scoop) - '
+        $output | Should -Match 'update\s+not checked yet - phx update checks now, phx update notify on once a day'
+        InModuleScope PSPhoenix -Parameters @{ Newer = $script:Newer } {
+            param($Newer)
+            $state = Read-PhxState
+            $state.UpdateCheckedAt = [DateTime]::UtcNow
+            $state.LatestRelease = $Newer
+            Save-PhxState $state
+        }
+        Get-PhxOutput { phx version } | Should -Match "update\s+PSPhoenix $([regex]::Escape($script:Newer)) is out \(you have [\d.]+\) - phx update"
+        # A config it cannot read: the version all the same.
+        Set-Content -LiteralPath (InModuleScope PSPhoenix { Get-PhxConfigPath }) -Value '{'
+        Get-PhxOutput { phx version } | Should -Match 'update\s+unknown - phx status'
+    }
+}
+
 Describe 'run' {
     BeforeEach {
         $script:RunHome = Use-TestHome
@@ -4322,6 +4499,28 @@ Describe 'run' {
         $state.Failing.Count | Should -Be 0
         $state.Notices.Count | Should -Be 0
         Get-PhxOutput { phx status } | Should -Not -Match '(?m)^\s+failing\s'
+    }
+
+    It 'asks GitHub for a newer PSPhoenix once a day with update notify on, and says it in a new window' {
+        # Off (not set): the root mock fails any request, and this run makes none.
+        Invoke-TestRun | Out-Null
+        Get-PhxOutput { phx update notify on } | Out-Null
+        $newer = InModuleScope PSPhoenix { $v = Get-PhxVersion; [version]::new($v.Major, $v.Minor + 1, 0) }
+        $script:Latest = $newer
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { $script:Latest }
+        Invoke-TestRun | Out-Null
+        Invoke-TestRun | Out-Null
+        Should -Invoke Get-PhxLatestRelease -ModuleName PSPhoenix -Times 1 -Exactly
+        $state = InModuleScope PSPhoenix { Read-PhxState }
+        $state.LatestRelease | Should -Be $newer.ToString()
+        Get-Content -LiteralPath (InModuleScope PSPhoenix { Get-PhxNoticePath }) | Should -Match "^update:$([regex]::Escape($newer))`tphx: PSPhoenix $([regex]::Escape($newer)) is out"
+        Get-PhxOutput { phx status } | Should -Match "update\s+PSPhoenix $([regex]::Escape($newer)) is out"
+        # GitHub not answering is no failure: the run goes on, and asks again a day later.
+        InModuleScope PSPhoenix { $s = Read-PhxState; $s.UpdateCheckedAt = [DateTime]::UtcNow.AddDays(-2); Save-PhxState $s }
+        Mock Get-PhxLatestRelease -ModuleName PSPhoenix { }
+        Invoke-TestRun | Should -Match 'alpha: '
+        $script:RunError | Should -BeNullOrEmpty
+        (InModuleScope PSPhoenix { Read-PhxState }).UpdateCheckedAt | Should -BeGreaterThan ([DateTime]::UtcNow.AddMinutes(-5))
     }
 
     It 'counts a run that fails as a whole, and forgets it once a run goes through' {
@@ -4830,5 +5029,9 @@ Describe 'test hygiene' {
 
     It 'never reached the real Task Scheduler' {
         $script:SchedulerLeaks.Count | Should -Be 0 -Because "these calls went to the Task Scheduler: $($script:SchedulerLeaks -join '; ')"
+    }
+
+    It 'never went online' {
+        $script:OnlineLeaks.Count | Should -Be 0 -Because "these requests went to GitHub: $($script:OnlineLeaks -join '; ')"
     }
 }

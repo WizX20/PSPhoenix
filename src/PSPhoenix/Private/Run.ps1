@@ -250,8 +250,15 @@ function Invoke-PhxRun {
                 $state.CountFailure('run', $runError, $started)
             }
             else { $state.ClearFailure('run') }
-            # What keeps failing, said in a new window (phx notices on). Never a reason to fail.
-            try { Update-PhxNoticeFile -State $state }
+            # A newer PSPhoenix: asked of GitHub at most once a day, and only when the user said so
+            # (phx update notify on). Never a reason to fail, and no wait longer than a few seconds.
+            $updates = $config.updates.notify -eq $true
+            if (Test-PhxUpdateCheckDue -Config $config -State $state) {
+                $latest = Update-PhxLatestRelease -State $state
+                Write-PhxRunLog -Message "update check: $(if ($latest) { "latest release $latest" } else { 'GitHub did not answer' })"
+            }
+            # What keeps failing, and a newer PSPhoenix, said in a new window (phx notices on).
+            try { Update-PhxNoticeFile -State $state -Updates:$updates }
             catch { Write-PhxRunLog -Message "warning: notice.txt: $($_.Exception.Message)" }
             Save-PhxState $state
         }
