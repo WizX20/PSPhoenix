@@ -4022,6 +4022,27 @@ Describe 'run' {
         Get-PhxOutput { phx status } | Should -Match 'last run\s+just now - 2 provider\(s\), all fine'
     }
 
+    It 'keeps a file written around the stager that the file system stamped at the start of the run' {
+        # The file system's clock is coarser than [DateTime]::UtcNow: a file written just after the
+        # run started can carry the time the run log got, or one before the run's start by UtcNow.
+        # It is this run's file all the same, not one left over from the last run.
+        InModuleScope PSPhoenix {
+            Register-PhxProvider @{ Name = 'coarse'; Description = 'stamped early'; Restore = {}; Status = {}
+                Backup = { param($Context)
+                    $file = Join-Path $Context.Staging 'coarse.txt'
+                    Set-Content -LiteralPath $file -Value 'mine'
+                    [IO.File]::SetLastWriteTimeUtc($file, $script:PhxRunWrittenFrom)
+                }
+            }
+        }
+        Invoke-TestRun -Provider coarse | Should -Match 'coarse: 1 written'
+        Get-Content -LiteralPath (Join-Path $script:RunSnapshot 'coarse/coarse.txt') | Should -Be 'mine'
+        # One the last run left, stamped before this run's log, is pruned as before.
+        InModuleScope PSPhoenix { $script:PhxProviders['coarse'].Backup = { } }
+        Invoke-TestRun -Provider coarse | Out-Null
+        Test-Path -LiteralPath (Join-Path $script:RunSnapshot 'coarse/coarse.txt') | Should -BeFalse
+    }
+
     It 'writes nothing when nothing changed, and leaves out a provider that is not due' {
         Invoke-TestRun | Out-Null
         $before = Get-TestFileTimes
