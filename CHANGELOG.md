@@ -6,6 +6,13 @@ New entries go in [changelog.d/](changelog.d/README.md), one file per pull reque
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- feat: `phx notices on|off` - a new PowerShell window says when a backup has failed two runs in a row or more, at most once a day, until it works again; a few marked lines in the profile print a file the run leaves, without loading PSPhoenix or going online. `phx init` asks with the background run, `phx status` shows what is failing since when
+- feat: `phx update` checks whether a newer PSPhoenix is out and says - or, for a Scoop install, runs - what updates this copy; `phx update notify on` lets the background run check once a day, and `phx status`, `phx version` and (with `phx notices on`) a new PowerShell window once a week say when one is out. Nothing goes online until you choose - `phx init` asks. `phx version` also says how PSPhoenix was installed
+
 ## [0.3.3] - 2026-12-17
 
 ### Fixed

@@ -1,10 +1,10 @@
 {
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "phx - back up what a developer machine would lose in a crash (repo inventory, local-only git work, gitignored local files, Claude Code memory, machine setup) and rebuild a new one from it.",
   "homepage": "https://github.com/WizX20/PSPhoenix",
   "license": "BUSL-1.1",
-  "url": "https://github.com/WizX20/PSPhoenix/releases/download/v0.3.3/PSPhoenix-0.3.3.zip",
-  "hash": "76270642CC6C8074EE4298528D2354EDBA8F6C89D6236BC67EBC3D36E4552A2F",
+  "url": "https://github.com/WizX20/PSPhoenix/releases/download/v0.4.0/PSPhoenix-0.4.0.zip",
+  "hash": "3F5C1B86071EB7AF91028367C7F943EC6D8DF4416346863867E010410C85F4C0",
   "extract_dir": "PSPhoenix",
   "psmodule": {
     "name": "PSPhoenix"
